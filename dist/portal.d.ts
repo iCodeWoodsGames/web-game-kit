@@ -128,11 +128,20 @@ export interface PortalBridgeOptions<TIap extends string = string> {
     leaderboardName?: string;
     /** Valid IAP product IDs recognized when restoring Playhop purchases. */
     validIapIds?: readonly TIap[];
+    /** Default target when `window.__PORTAL_TARGET__` is unset (default: `'itch'`). */
+    defaultTarget?: PortalTarget;
+    /** If true, standalone/dev builds without live ad SDK grant rewarded ads immediately (default: false). */
+    standaloneInstantReward?: boolean;
+    /** Ad SDK init timeout in ms (default: 6000). */
+    initTimeoutMs?: number;
+    /** Ad playback timeout in ms so stuck SDK callbacks never soft-lock audio/UI (default: 35000). */
+    adTimeoutMs?: number;
     /** Optional analytics instance to auto-track ad & midgame funnel events. */
     analytics?: PlatformAnalytics;
 }
 export declare class PortalBridge<TIap extends string = string> {
     provider: PortalProvider;
+    sdkReady: boolean;
     adInProgress: boolean;
     private initialized;
     private readySent;
@@ -149,10 +158,14 @@ export declare class PortalBridge<TIap extends string = string> {
     private readonly cloudSaveKey;
     private readonly leaderboardName;
     private readonly validIapIds;
+    private readonly defaultTarget;
+    private readonly standaloneInstantReward;
+    private readonly initTimeoutMs;
+    private readonly adTimeoutMs;
     private readonly analytics?;
     constructor(opts?: PortalBridgeOptions<TIap>);
     setHooks(hooks: PortalHooks<TIap>): void;
-    /** Defaults unannotated production builds to clean ad-free `'itch'`. */
+    /** Defaults unannotated production builds to `defaultTarget` (`'itch'`). */
     getTarget(): PortalTarget;
     hasLiveAds(): boolean;
     /** True when built for an ad portal, or when a live ad SDK is active. */

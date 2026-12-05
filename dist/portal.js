@@ -95,8 +95,33 @@ export const safeStorage = {
         }
     },
 };
+function withTimeout(promise, fallback, ms) {
+    return new Promise((resolve) => {
+        let settled = false;
+        const timer = setTimeout(() => {
+            if (!settled) {
+                settled = true;
+                resolve(fallback);
+            }
+        }, ms);
+        promise.then((v) => {
+            if (!settled) {
+                settled = true;
+                clearTimeout(timer);
+                resolve(v);
+            }
+        }, () => {
+            if (!settled) {
+                settled = true;
+                clearTimeout(timer);
+                resolve(fallback);
+            }
+        });
+    });
+}
 export class PortalBridge {
     provider = 'standalone';
+    sdkReady = false;
     adInProgress = false;
     initialized = false;
     readySent = false;
@@ -113,23 +138,31 @@ export class PortalBridge {
     cloudSaveKey;
     leaderboardName;
     validIapIds;
+    defaultTarget;
+    standaloneInstantReward;
+    initTimeoutMs;
+    adTimeoutMs;
     analytics;
     constructor(opts = {}) {
         this.midgameCooldownMs = Math.max(180_000, opts.midgameCooldownMs ?? 185_000);
         this.cloudSaveKey = opts.cloudSaveKey ?? 'game_save';
         this.leaderboardName = opts.leaderboardName ?? 'score';
         this.validIapIds = new Set(opts.validIapIds ?? []);
+        this.defaultTarget = opts.defaultTarget ?? 'itch';
+        this.standaloneInstantReward = opts.standaloneInstantReward ?? false;
+        this.initTimeoutMs = opts.initTimeoutMs ?? 6_000;
+        this.adTimeoutMs = opts.adTimeoutMs ?? 35_000;
         this.analytics = opts.analytics;
     }
     setHooks(hooks) {
         this.hooks = hooks;
     }
-    /** Defaults unannotated production builds to clean ad-free `'itch'`. */
+    /** Defaults unannotated production builds to `defaultTarget` (`'itch'`). */
     getTarget() {
         if (typeof window !== 'undefined' && window.__PORTAL_TARGET__) {
             return window.__PORTAL_TARGET__;
         }
-        return 'itch';
+        return this.defaultTarget;
     }
     hasLiveAds() {
         return this.provider === 'crazygames' || this.provider === 'playhop' || this.provider === 'poki';
@@ -162,51 +195,58 @@ export class PortalBridge {
         let detectedLang = null;
         try {
             if (window.YaGames?.init) {
-                this.yaSdk = await window.YaGames.init();
-                this.provider = 'playhop';
-                const rawLang = this.yaSdk.environment?.i18n?.lang;
-                if (rawLang)
-                    detectedLang = detectLangFromCode(rawLang);
-                try {
-                    this.yaPlayer = (await this.yaSdk.getPlayer?.({ scopes: false })) ?? null;
-                    const data = await this.yaPlayer?.getData?.([this.cloudSaveKey]);
-                    const cloudVal = data?.[this.cloudSaveKey];
-                    if (typeof cloudVal === 'string') {
-                        this.hooks?.onCloudSaveLoaded?.(cloudVal);
-                    }
-                }
-                catch {
-                    // guest mode
-                }
-                try {
-                    this.yaPayments = (await this.yaSdk.getPayments?.({ signed: false })) ?? null;
-                    const purchases = (await this.yaPayments?.getPurchases?.()) ?? [];
-                    const restored = [];
-                    for (const p of purchases) {
-                        if (p.productID && (this.validIapIds.size === 0 || this.validIapIds.has(p.productID))) {
-                            restored.push(p.productID);
+                this.yaSdk = await withTimeout(window.YaGames.init(), null, this.initTimeoutMs);
+                if (this.yaSdk) {
+                    this.provider = 'playhop';
+                    this.sdkReady = true;
+                    const rawLang = this.yaSdk.environment?.i18n?.lang;
+                    if (rawLang)
+                        detectedLang = detectLangFromCode(rawLang);
+                    try {
+                        this.yaPlayer = (await this.yaSdk.getPlayer?.({ scopes: false })) ?? null;
+                        const data = await this.yaPlayer?.getData?.([this.cloudSaveKey]);
+                        const cloudVal = data?.[this.cloudSaveKey];
+                        if (typeof cloudVal === 'string') {
+                            this.hooks?.onCloudSaveLoaded?.(cloudVal);
                         }
                     }
-                    if (restored.length > 0)
-                        this.hooks?.onIapRestored?.(restored);
-                }
-                catch {
-                    // payments unavailable
+                    catch {
+                        // guest mode
+                    }
+                    try {
+                        this.yaPayments = (await this.yaSdk.getPayments?.({ signed: false })) ?? null;
+                        const purchases = (await this.yaPayments?.getPurchases?.()) ?? [];
+                        const restored = [];
+                        for (const p of purchases) {
+                            if (p.productID && (this.validIapIds.size === 0 || this.validIapIds.has(p.productID))) {
+                                restored.push(p.productID);
+                            }
+                        }
+                        if (restored.length > 0)
+                            this.hooks?.onIapRestored?.(restored);
+                    }
+                    catch {
+                        // payments unavailable
+                    }
                 }
             }
             else if (window.CrazyGames?.SDK) {
                 this.cgSdk = window.CrazyGames.SDK;
-                await this.cgSdk.init?.();
+                await withTimeout(Promise.resolve(this.cgSdk.init?.()), undefined, this.initTimeoutMs);
                 this.provider = 'crazygames';
+                this.sdkReady = true;
+                this.cgSdk.game?.loadingStart?.();
             }
             else if (window.PokiSDK) {
                 this.pokiSdk = window.PokiSDK;
-                await this.pokiSdk.init?.();
+                await withTimeout(Promise.resolve(this.pokiSdk.init?.()), undefined, this.initTimeoutMs);
                 this.provider = 'poki';
+                this.sdkReady = true;
             }
         }
         catch {
             this.provider = 'standalone';
+            this.sdkReady = false;
         }
         return detectedLang;
     }
@@ -262,7 +302,7 @@ export class PortalBridge {
             return { rewarded: false, reason: 'busy' };
         this.analytics?.trackAd(placement, 'start');
         if (this.provider === 'standalone') {
-            if (this.getTarget() === 'dev') {
+            if (this.getTarget() === 'dev' || (this.standaloneInstantReward && !this.isAdBlocked())) {
                 this.analytics?.trackAd(placement, 'complete');
                 return { rewarded: true, reason: 'completed' };
             }
@@ -286,29 +326,31 @@ export class PortalBridge {
         };
         try {
             if (this.provider === 'playhop' && this.yaSdk?.adv?.showRewardedVideo) {
-                return await new Promise((resolve) => {
+                const res = await withTimeout(new Promise((resolve) => {
                     let rewarded = false;
                     this.yaSdk.adv.showRewardedVideo({
                         callbacks: {
                             onRewarded: () => {
                                 rewarded = true;
                             },
-                            onClose: () => resolve(finish({ rewarded, reason: rewarded ? 'completed' : 'cancelled' })),
-                            onError: () => resolve(finish({ rewarded: false, reason: 'error' })),
+                            onClose: () => resolve({ rewarded, reason: rewarded ? 'completed' : 'cancelled' }),
+                            onError: () => resolve({ rewarded: false, reason: 'error' }),
                         },
                     });
-                });
+                }), { rewarded: false, reason: 'error' }, this.adTimeoutMs);
+                return finish(res);
             }
             if (this.provider === 'crazygames' && this.cgSdk?.ad?.requestAd) {
-                return await new Promise((resolve) => {
+                const res = await withTimeout(new Promise((resolve) => {
                     this.cgSdk.ad.requestAd('rewarded', {
-                        adFinished: () => resolve(finish({ rewarded: true, reason: 'completed' })),
-                        adError: () => resolve(finish({ rewarded: false, reason: 'error' })),
+                        adFinished: () => resolve({ rewarded: true, reason: 'completed' }),
+                        adError: () => resolve({ rewarded: false, reason: 'error' }),
                     });
-                });
+                }), { rewarded: false, reason: 'error' }, this.adTimeoutMs);
+                return finish(res);
             }
             if (this.provider === 'poki' && this.pokiSdk?.rewardedBreak) {
-                const ok = await this.pokiSdk.rewardedBreak();
+                const ok = await withTimeout(this.pokiSdk.rewardedBreak(), false, this.adTimeoutMs);
                 return finish({ rewarded: Boolean(ok), reason: ok ? 'completed' : 'cancelled' });
             }
         }
@@ -318,7 +360,7 @@ export class PortalBridge {
         return finish({ rewarded: false, reason: 'unavailable' });
     }
     async requestMidgameAd(opts) {
-        if (opts?.noAds || this.adInProgress || this.provider === 'standalone') {
+        if (opts?.noAds || this.adInProgress || this.provider === 'standalone' || !this.sdkReady) {
             this.analytics?.trackMidgame(false);
             return false;
         }
@@ -335,25 +377,25 @@ export class PortalBridge {
         let shown = false;
         try {
             if (this.provider === 'playhop' && this.yaSdk?.adv?.showFullscreenAdv) {
-                shown = await new Promise((resolve) => {
+                shown = await withTimeout(new Promise((resolve) => {
                     this.yaSdk.adv.showFullscreenAdv({
                         callbacks: {
                             onClose: (wasShown) => resolve(wasShown !== false),
                             onError: () => resolve(false),
                         },
                     });
-                });
+                }), false, this.adTimeoutMs);
             }
             else if (this.provider === 'crazygames' && this.cgSdk?.ad?.requestAd) {
-                shown = await new Promise((resolve) => {
+                shown = await withTimeout(new Promise((resolve) => {
                     this.cgSdk.ad.requestAd('midgame', {
                         adFinished: () => resolve(true),
                         adError: () => resolve(false),
                     });
-                });
+                }), false, this.adTimeoutMs);
             }
             else if (this.provider === 'poki' && this.pokiSdk?.commercialBreak) {
-                await this.pokiSdk.commercialBreak();
+                await withTimeout(this.pokiSdk.commercialBreak(), undefined, this.adTimeoutMs);
                 shown = true;
             }
         }
