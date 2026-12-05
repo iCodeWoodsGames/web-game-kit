@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
@@ -202,6 +202,14 @@ test('web-game-pack CLI: packs 4 compliant portal ZIPs & respects Poki/Playhop i
     assert.ok(!itchHtml.includes('crazygames-sdk-v3.js'));
     assert.ok(!itchHtml.includes('poki-sdk.js'));
     assert.ok(itchHtml.includes('test_ga_key'));
+
+    // Also verify invoking web-game-pack through a symlink (like node_modules/.bin/web-game-pack)
+    rmSync(path.join(tmp, 'dist-portals'), { recursive: true, force: true });
+    const binLink = path.join(tmp, 'web-game-pack-link');
+    symlinkSync(path.resolve(import.meta.dirname, '..', 'bin', 'pack-portals.mjs'), binLink);
+    const out = execFileSync('node', [binLink, '--root', tmp], { encoding: 'utf8' });
+    assert.ok(out.includes('web-game-pack · sample-game v2.1.0'));
+    assert.equal(existsSync(path.join(tmp, 'dist-portals', 'sample-game-v2.1.0-poki.zip')), true);
   } finally {
     rmSync(tmp, { recursive: true, force: true });
   }

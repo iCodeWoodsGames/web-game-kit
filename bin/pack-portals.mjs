@@ -6,8 +6,9 @@
  */
 
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 
 const SDK_TAGS = {
   itch: '',
@@ -141,7 +142,11 @@ export function packPortals(root = process.cwd()) {
   return results;
 }
 
-if (import.meta.url === `file://${process.argv[1]}`) {
+const isDirectRun =
+  Boolean(process.argv[1]) &&
+  import.meta.url === pathToFileURL(realpathSync(process.argv[1])).href;
+
+if (isDirectRun) {
   const { root } = parseArgs(process.argv.slice(2));
   packPortals(root);
 }
