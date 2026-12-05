@@ -1,0 +1,182 @@
+import type { PlatformAnalytics } from './analytics.js';
+export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'standalone';
+export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'itch' | 'dev';
+export type KitLang = 'en' | 'zh' | 'ru' | 'es' | 'pt';
+export interface RewardedAdResult {
+    rewarded: boolean;
+    reason: 'completed' | 'cancelled' | 'error' | 'busy' | 'blocked' | 'unavailable';
+}
+interface CrazyGamesSDK {
+    init?: () => Promise<void>;
+    ad?: {
+        requestAd: (type: 'midgame' | 'rewarded', callbacks?: {
+            adStarted?: () => void;
+            adFinished?: () => void;
+            adError?: (err: unknown) => void;
+        }) => void;
+    };
+    game?: {
+        gameplayStart?: () => void;
+        gameplayStop?: () => void;
+        happytime?: () => void;
+        loadingStart?: () => void;
+        loadingStop?: () => void;
+    };
+    data?: {
+        getItem?: (key: string) => string | null;
+        setItem?: (key: string, value: string) => void;
+        removeItem?: (key: string) => void;
+    };
+}
+interface YandexPayments {
+    purchase?: (opts: {
+        id: string;
+    }) => Promise<{
+        purchaseToken?: string;
+    }>;
+    getPurchases?: () => Promise<Array<{
+        productID?: string;
+    }>>;
+}
+interface YandexPlayer {
+    getData?: (keys?: string[]) => Promise<Record<string, unknown>>;
+    setData?: (data: Record<string, unknown>, flush?: boolean) => Promise<void>;
+}
+interface YandexGamesSDK {
+    adv?: {
+        showRewardedVideo?: (opts: {
+            callbacks?: {
+                onOpen?: () => void;
+                onRewarded?: () => void;
+                onClose?: () => void;
+                onError?: (err: unknown) => void;
+            };
+        }) => void;
+        showFullscreenAdv?: (opts: {
+            callbacks?: {
+                onOpen?: () => void;
+                onClose?: (wasShown?: boolean) => void;
+                onError?: (err: unknown) => void;
+            };
+        }) => void;
+    };
+    getPlayer?: (opts?: {
+        scopes?: boolean;
+    }) => Promise<YandexPlayer>;
+    getPayments?: (opts?: {
+        signed?: boolean;
+    }) => Promise<YandexPayments>;
+    getLeaderboards?: () => Promise<{
+        setLeaderboardScore?: (name: string, score: number, extraData?: string) => Promise<void>;
+    }>;
+    features?: {
+        LoadingAPI?: {
+            ready?: () => void;
+        };
+        GameplayAPI?: {
+            start?: () => void;
+            stop?: () => void;
+        };
+    };
+    environment?: {
+        i18n?: {
+            lang?: string;
+        };
+    };
+}
+interface PokiSDK {
+    init?: () => Promise<void>;
+    gameLoadingFinished?: () => void;
+    gameplayStart?: () => void;
+    gameplayStop?: () => void;
+    commercialBreak?: (onStart?: () => void) => Promise<void>;
+    rewardedBreak?: (onStart?: () => void) => Promise<boolean>;
+}
+declare global {
+    interface Window {
+        __PORTAL_TARGET__?: PortalTarget;
+        __APP_VERSION__?: string;
+        CrazyGames?: {
+            SDK?: CrazyGamesSDK;
+        };
+        YaGames?: {
+            init?: () => Promise<YandexGamesSDK>;
+        };
+        PokiSDK?: PokiSDK;
+    }
+}
+export declare function detectLangFromCode(raw: string | null | undefined): KitLang;
+/** Safe storage wrapper with in-memory fallback for cookie-blocked portal iframes. */
+export declare const safeStorage: {
+    get(key: string): string | null;
+    set(key: string, value: string): void;
+    remove(key: string): void;
+    getSession(key: string): string | null;
+    setSession(key: string, value: string): void;
+};
+export interface PortalHooks<TIap extends string = string> {
+    onAdPause: (active: boolean) => void;
+    onCloudSaveLoaded?: (rawJson: string) => void;
+    onIapRestored?: (ids: TIap[]) => void;
+}
+export interface PortalBridgeOptions<TIap extends string = string> {
+    /** Minimum milliseconds between midgame commercial breaks (default: 185_000ms). */
+    midgameCooldownMs?: number;
+    /** Cloud save key stored in Yandex Games player data. */
+    cloudSaveKey?: string;
+    /** Optional Yandex Games leaderboard technical name. */
+    leaderboardName?: string;
+    /** Valid IAP product IDs recognized when restoring Playhop purchases. */
+    validIapIds?: readonly TIap[];
+    /** Optional analytics instance to auto-track ad & midgame funnel events. */
+    analytics?: PlatformAnalytics;
+}
+export declare class PortalBridge<TIap extends string = string> {
+    provider: PortalProvider;
+    adInProgress: boolean;
+    private initialized;
+    private readySent;
+    private gameplayActive;
+    private lastMidgameAt;
+    private lastCloudPushAt;
+    private cgSdk;
+    private yaSdk;
+    private yaPlayer;
+    private yaPayments;
+    private pokiSdk;
+    private hooks;
+    private readonly midgameCooldownMs;
+    private readonly cloudSaveKey;
+    private readonly leaderboardName;
+    private readonly validIapIds;
+    private readonly analytics?;
+    constructor(opts?: PortalBridgeOptions<TIap>);
+    setHooks(hooks: PortalHooks<TIap>): void;
+    /** Defaults unannotated production builds to clean ad-free `'itch'`. */
+    getTarget(): PortalTarget;
+    hasLiveAds(): boolean;
+    /** True when built for an ad portal, or when a live ad SDK is active. */
+    supportsAds(): boolean;
+    /** True when built for an ad portal whose SDK failed to load (e.g. adblocker). */
+    isAdBlocked(): boolean;
+    /** Native IAP is strictly limited to Playhop / explicit dev preview. */
+    supportsIap(): boolean;
+    /** Strictly disables outbound links on ad portals (Poki / CrazyGames / Playhop). */
+    supportsExternalLinks(): boolean;
+    init(): Promise<KitLang | null>;
+    signalReady(): void;
+    setGameplayActive(active: boolean): void;
+    gameplayStart(): void;
+    gameplayStop(): void;
+    happytime(): void;
+    requestRewardedAd(placement: string): Promise<RewardedAdResult>;
+    requestMidgameAd(opts?: {
+        noAds?: boolean;
+        nowMs?: number;
+    }): Promise<boolean>;
+    purchaseIap(productId: TIap): Promise<boolean>;
+    saveCloud(rawJson: string, immediate?: boolean): void;
+    submitLeaderboardScore(score: number): void;
+}
+export declare function createPortalBridge<TIap extends string = string>(opts?: PortalBridgeOptions<TIap>): PortalBridge<TIap>;
+export {};

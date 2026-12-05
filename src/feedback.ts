@@ -1,0 +1,262 @@
+import type { KitLang, PortalProvider, PortalTarget } from './portal.js';
+
+export const DEFAULT_FEEDBACK_REPO = 'https://github.com/iCodeWoodsGames/feedback';
+export const DEFAULT_FEEDBACK_EMAIL = 'icodewoods@gmail.com';
+
+export interface FeedbackStrings {
+  btn: string;
+  title: string;
+  leadWithLinks: string;
+  leadNoLinks: string;
+  privacyNote: string;
+  copyBtn: string;
+  copied: string;
+  githubBugBtn: string;
+  githubIdeaBtn: string;
+  emailBtn: string;
+  closeBtn: string;
+  lblGame: string;
+  lblPortal: string;
+  lblEnv: string;
+  lblState: string;
+  lblErrors: string;
+  none: string;
+}
+
+export const FEEDBACK_STRINGS: Record<KitLang, FeedbackStrings> = {
+  en: {
+    btn: 'Feedback',
+    title: 'Feedback & Diagnostics',
+    leadWithLinks: 'Copy this privacy-safe slip or report a bug / suggest an idea directly:',
+    leadNoLinks: 'Copy this privacy-safe slip and paste it into the game page comments to report a bug or share feedback:',
+    privacyNote: 'Zero personal data — never includes saves, accounts, emails, or IP addresses.',
+    copyBtn: 'Copy Diagnostics',
+    copied: 'Copied!',
+    githubBugBtn: 'Report Bug (GitHub) ↗',
+    githubIdeaBtn: 'Suggest Idea ↗',
+    emailBtn: 'Email Us',
+    closeBtn: 'Close',
+    lblGame: 'Game',
+    lblPortal: 'Portal',
+    lblEnv: 'Browser / Screen',
+    lblState: 'Progress',
+    lblErrors: 'Recent Errors',
+    none: 'None',
+  },
+  zh: {
+    btn: '反馈',
+    title: '问题反馈与诊断信息',
+    leadWithLinks: '复制下方无隐私诊断信息，或直接提交 Bug / 玩法建议：',
+    leadNoLinks: '复制下方无隐私诊断信息，贴到游戏页面评论区即可报 Bug 或提建议：',
+    privacyNote: '不含任何个人隐私、账号、邮箱或完整存档，复制仅存入剪贴板。',
+    copyBtn: '复制诊断信息',
+    copied: '已复制！',
+    githubBugBtn: 'GitHub 报 Bug（公开）↗',
+    githubIdeaBtn: '提建议 ↗',
+    emailBtn: '发邮件反馈',
+    closeBtn: '关闭',
+    lblGame: '游戏版本',
+    lblPortal: '运行平台',
+    lblEnv: '浏览器 / 画面',
+    lblState: '当前进度',
+    lblErrors: '近期报错',
+    none: '无',
+  },
+  ru: {
+    btn: 'Отзыв',
+    title: 'Отзыв и диагностика',
+    leadWithLinks: 'Скопируйте сводку без личных данных или отправьте баг / идею:',
+    leadNoLinks: 'Скопируйте сводку и вставьте в комментарии на странице игры:',
+    privacyNote: 'Без личных данных, сохранений и почты.',
+    copyBtn: 'Скопировать сводку',
+    copied: 'Скопировано!',
+    githubBugBtn: 'Сообщить о баге (GitHub) ↗',
+    githubIdeaBtn: 'Предложить идею ↗',
+    emailBtn: 'Написать на почту',
+    closeBtn: 'Закрыть',
+    lblGame: 'Версия',
+    lblPortal: 'Платформа',
+    lblEnv: 'Браузер / Экран',
+    lblState: 'Прогресс',
+    lblErrors: 'Ошибки',
+    none: 'Нет',
+  },
+  es: {
+    btn: 'Opinión',
+    title: 'Comentarios y diagnóstico',
+    leadWithLinks: 'Copia este resumen sin datos personales o envía un error / sugerencia:',
+    leadNoLinks: 'Copia este resumen y pégalo en los comentarios de la página del juego:',
+    privacyNote: 'Sin datos personales ni partidas guardadas.',
+    copyBtn: 'Copiar diagnóstico',
+    copied: '¡Copiado!',
+    githubBugBtn: 'Reportar error (GitHub) ↗',
+    githubIdeaBtn: 'Sugerir idea ↗',
+    emailBtn: 'Enviar correo',
+    closeBtn: 'Cerrar',
+    lblGame: 'Juego',
+    lblPortal: 'Portal',
+    lblEnv: 'Navegador / Pantalla',
+    lblState: 'Progreso',
+    lblErrors: 'Errores recientes',
+    none: 'Ninguno',
+  },
+  pt: {
+    btn: 'Feedback',
+    title: 'Feedback e diagnóstico',
+    leadWithLinks: 'Copie este resumo sem dados pessoais ou envie um bug / sugestão:',
+    leadNoLinks: 'Copie este resumo e cole nos comentários da página do jogo:',
+    privacyNote: 'Zero dados pessoais, sem saves nem e-mail.',
+    copyBtn: 'Copiar diagnóstico',
+    copied: 'Copiado!',
+    githubBugBtn: 'Reportar bug (GitHub) ↗',
+    githubIdeaBtn: 'Sugerir ideia ↗',
+    emailBtn: 'Enviar e-mail',
+    closeBtn: 'Fechar',
+    lblGame: 'Jogo',
+    lblPortal: 'Portal',
+    lblEnv: 'Navegador / Tela',
+    lblState: 'Progresso',
+    lblErrors: 'Erros recentes',
+    none: 'Nenhum',
+  },
+};
+
+export function getFeedbackStrings(lang: string): FeedbackStrings {
+  return FEEDBACK_STRINGS[lang as KitLang] ?? FEEDBACK_STRINGS.en;
+}
+
+/** Strictly disables outbound links on ad portals (Poki / CrazyGames / Playhop). */
+export function supportsExternalLinks(target: PortalTarget, provider: PortalProvider): boolean {
+  if (provider !== 'standalone') return false;
+  return target === 'itch' || target === 'dev';
+}
+
+export function detectBrowserOs(
+  ua = typeof navigator !== 'undefined' ? navigator.userAgent : '',
+  touchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0,
+): string {
+  const browsers: ReadonlyArray<readonly [RegExp, string]> = [
+    [/Edg(e|A|iOS)?\//, 'Edge'],
+    [/OPR\/|Opera/, 'Opera'],
+    [/Firefox|FxiOS/, 'Firefox'],
+    [/CriOS|Chrome\//, 'Chrome'],
+    [/Safari\//, 'Safari'],
+  ];
+  const systems: ReadonlyArray<readonly [RegExp, string]> = [
+    [/iPhone|iPod/, 'iOS'],
+    [/iPad/, 'iPadOS'],
+    [/Android/, 'Android'],
+    [/CrOS/, 'ChromeOS'],
+    [/Windows/, 'Windows'],
+    [/Macintosh|Mac OS X/, 'macOS'],
+    [/Linux/, 'Linux'],
+  ];
+  const b = browsers.find(([re]) => re.test(ua))?.[1] ?? 'Browser';
+  let s = systems.find(([re]) => re.test(ua))?.[1] ?? 'OS';
+  if (s === 'macOS' && touchPoints > 1) s = 'iPadOS';
+  return `${b} · ${s}`;
+}
+
+export interface FeedbackSlip {
+  versionTag: string;
+  envSummary: string;
+  rows: Array<[string, string]>;
+  text: string;
+}
+
+export interface FeedbackSlipParams {
+  gameTitle: string;
+  version: string;
+  lang: string;
+  target: PortalTarget;
+  provider: PortalProvider;
+  stateSummary: string;
+  recentErrors: readonly string[];
+  viewport?: string;
+  browserOs?: string;
+}
+
+export function buildFeedbackSlip(params: FeedbackSlipParams): FeedbackSlip {
+  const s = getFeedbackStrings(params.lang);
+  const vp =
+    params.viewport ??
+    (typeof window !== 'undefined' ? `${window.innerWidth}x${window.innerHeight}` : 'unknown');
+  const envSummary = `${params.browserOs ?? detectBrowserOs()} · ${vp}`;
+  const versionTag = `v${params.version} · ${params.target}`;
+  const errVal = params.recentErrors.length > 0 ? params.recentErrors.join(' | ') : s.none;
+  const rows: Array<[string, string]> = [
+    [s.lblGame, `${params.gameTitle} v${params.version} (${params.lang})`],
+    [s.lblPortal, `${params.target} (${params.provider})`],
+    [s.lblEnv, envSummary],
+    [s.lblState, params.stateSummary],
+    [s.lblErrors, errVal],
+  ];
+  const text = rows.map(([k, v]) => `${k}: ${v}`).join('\n');
+  return { versionTag, envSummary, rows, text };
+}
+
+export interface FeedbackLinkOptions {
+  /** Exact dropdown option string in iCodeWoodsGames/feedback bug.yml / idea.yml. */
+  gameOption: string;
+  target: PortalTarget;
+  provider: PortalProvider;
+  repoUrl?: string;
+}
+
+export function buildGitHubBugUrl(slip: FeedbackSlip, opts: FeedbackLinkOptions): string | null {
+  if (!supportsExternalLinks(opts.target, opts.provider)) return null;
+  const repo = (opts.repoUrl ?? DEFAULT_FEEDBACK_REPO).replace(/\/$/, '');
+  const url = new URL(`${repo}/issues/new`);
+  url.searchParams.set('template', 'bug.yml');
+  url.searchParams.set('game', opts.gameOption);
+  url.searchParams.set('version', slip.versionTag);
+  url.searchParams.set('env', slip.envSummary);
+  url.searchParams.set('diagnostics', slip.text);
+  return url.href;
+}
+
+export function buildGitHubIdeaUrl(opts: FeedbackLinkOptions): string | null {
+  if (!supportsExternalLinks(opts.target, opts.provider)) return null;
+  const repo = (opts.repoUrl ?? DEFAULT_FEEDBACK_REPO).replace(/\/$/, '');
+  const url = new URL(`${repo}/issues/new`);
+  url.searchParams.set('template', 'idea.yml');
+  url.searchParams.set('game', opts.gameOption);
+  return url.href;
+}
+
+export function buildMailtoUrl(
+  slip: FeedbackSlip,
+  opts: { gameTitle: string; target: PortalTarget; provider: PortalProvider; email?: string },
+): string | null {
+  if (!supportsExternalLinks(opts.target, opts.provider)) return null;
+  const to = opts.email ?? DEFAULT_FEEDBACK_EMAIL;
+  const subject = `[Feedback] ${opts.gameTitle} (${slip.versionTag})`;
+  const body = `${slip.text}\n\nYour message / 补充说明:\n`;
+  return `mailto:${to}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(body)}`;
+}
+
+export async function copyTextToClipboard(text: string): Promise<boolean> {
+  try {
+    if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {
+    // sandboxed iframe fallback
+  }
+  try {
+    if (typeof document === 'undefined') return false;
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    document.body.appendChild(ta);
+    ta.select();
+    const ok = document.execCommand('copy');
+    ta.remove();
+    return ok;
+  } catch {
+    return false;
+  }
+}
