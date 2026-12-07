@@ -140,6 +140,7 @@ export function buildGaBaseEvent(params: {
 }
 
 function detectDeviceBucket(): 'desktop' | 'tablet' | 'mobile' {
+  /* node:coverage ignore next */ // unreachable: only called after init() has seen a window
   if (typeof window === 'undefined') return 'desktop';
   const w = Math.min(window.innerWidth || 1280, window.innerHeight || 720);
   if (w <= 540) return 'mobile';
@@ -294,6 +295,7 @@ export class PlatformAnalytics {
   }
 
   private async performGaInit(): Promise<void> {
+    /* node:coverage ignore next */ // unreachable: only called right after init() chose GameAnalytics from this config
     if (this.backend !== 'gameanalytics' || !this.cfg?.gaGameKey || !this.cfg?.gaSecretKey) return;
     try {
       const payload = JSON.stringify({
@@ -329,6 +331,7 @@ export class PlatformAnalytics {
   }
 
   private enqueueGa(specific: Record<string, unknown>): void {
+    /* node:coverage ignore next */ // unreachable: every caller has already checked for GameAnalytics
     if (this.backend !== 'gameanalytics') return;
     const base = buildGaBaseEvent({
       userId: this.userId || generateUuidV4(),
@@ -356,6 +359,7 @@ export class PlatformAnalytics {
     if (this.gaInitPromise) {
       try {
         await this.gaInitPromise;
+        /* node:coverage ignore next 3 */ // unreachable: performGaInit() catches its own errors, so it never rejects
       } catch {
         return;
       }
@@ -378,6 +382,7 @@ export class PlatformAnalytics {
   }
 
   private sendYmGoal(goal: string, params?: Record<string, unknown>): void {
+    /* node:coverage ignore next */ // unreachable: callers check for Metrica, which init() only picks with a valid counter id
     if (this.backend !== 'yandex_metrica' || !this.cfg?.ymCounterId) return;
     try {
       if (typeof window !== 'undefined' && typeof window.ym === 'function') {
@@ -389,6 +394,7 @@ export class PlatformAnalytics {
   }
 
   private sendYmParams(params: Record<string, unknown>): void {
+    /* node:coverage ignore next */ // unreachable: only init() calls this, right after choosing Metrica with a valid counter id
     if (this.backend !== 'yandex_metrica' || !this.cfg?.ymCounterId) return;
     try {
       if (typeof window !== 'undefined' && typeof window.ym === 'function') {

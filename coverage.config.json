@@ -12,8 +12,8 @@
     "./scripts/ts-resolve.mjs"
   ],
   "floor": {
-    "lines": 81.5,
-    "branches": 97,
-    "functions": 80.2
+    "lines": 100,
+    "branches": 100,
+    "functions": 100
   }
 }

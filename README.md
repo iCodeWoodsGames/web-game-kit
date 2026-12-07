@@ -82,3 +82,13 @@ Optional `portal.config.json` in the game root:
   "pokiZeroExternal": true
 }
 ```
+
+## Development
+
+```bash
+npm test               # build dist/ and run the unit tests (they import the TypeScript sources in src/)
+npm run test:coverage  # line / branch / function coverage of src/ and bin/
+npm run check          # typecheck, build, then the coverage gate (CI runs it too)
+```
+
+Unit-test coverage of `src/` and `bin/` is 100 % for lines, branches and functions, and `npm run check` fails when it drops. `scripts/unit-coverage.mjs` measures it with Node's own test runner (Node >= 22.15); the floor lives in `coverage.config.json` and `node scripts/unit-coverage.mjs --ratchet` only ever raises it. Tests stub the browser and portal SDK globals (`window`, storage, `fetch`, timers) and never touch the network.

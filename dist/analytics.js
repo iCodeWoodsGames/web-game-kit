@@ -84,6 +84,7 @@ export function buildGaBaseEvent(params) {
     };
 }
 function detectDeviceBucket() {
+    /* node:coverage ignore next */ // unreachable: only called after init() has seen a window
     if (typeof window === 'undefined')
         return 'desktop';
     const w = Math.min(window.innerWidth || 1280, window.innerHeight || 720);
@@ -221,6 +222,7 @@ export class PlatformAnalytics {
         }
     }
     async performGaInit() {
+        /* node:coverage ignore next */ // unreachable: only called right after init() chose GameAnalytics from this config
         if (this.backend !== 'gameanalytics' || !this.cfg?.gaGameKey || !this.cfg?.gaSecretKey)
             return;
         try {
@@ -259,6 +261,7 @@ export class PlatformAnalytics {
         }
     }
     enqueueGa(specific) {
+        /* node:coverage ignore next */ // unreachable: every caller has already checked for GameAnalytics
         if (this.backend !== 'gameanalytics')
             return;
         const base = buildGaBaseEvent({
@@ -289,6 +292,7 @@ export class PlatformAnalytics {
         if (this.gaInitPromise) {
             try {
                 await this.gaInitPromise;
+                /* node:coverage ignore next 3 */ // unreachable: performGaInit() catches its own errors, so it never rejects
             }
             catch {
                 return;
@@ -312,6 +316,7 @@ export class PlatformAnalytics {
         }
     }
     sendYmGoal(goal, params) {
+        /* node:coverage ignore next */ // unreachable: callers check for Metrica, which init() only picks with a valid counter id
         if (this.backend !== 'yandex_metrica' || !this.cfg?.ymCounterId)
             return;
         try {
@@ -324,6 +329,7 @@ export class PlatformAnalytics {
         }
     }
     sendYmParams(params) {
+        /* node:coverage ignore next */ // unreachable: only init() calls this, right after choosing Metrica with a valid counter id
         if (this.backend !== 'yandex_metrica' || !this.cfg?.ymCounterId)
             return;
         try {
