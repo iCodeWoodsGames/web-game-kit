@@ -118,7 +118,6 @@ export function packPortals(root = process.cwd()) {
 
   const slug = String(cfg.slug || pkg.name || 'game').replace(/^@[^/]+\//, '');
   const version = String(pkg.version || '1.0.0');
-  const distDir = path.resolve(root, cfg.distDir || 'dist');
   const outDir = path.resolve(root, cfg.outDir || 'dist-portals');
   const pokiZeroExternal = cfg.pokiZeroExternal !== false;
   const portalIds = Array.isArray(cfg.portals) && cfg.portals.length > 0
@@ -127,17 +126,21 @@ export function packPortals(root = process.cwd()) {
   for (const id of portalIds) {
     if (!Object.hasOwn(SDK_TAGS, id)) throw new Error(`Unsupported portal id: ${id}`);
   }
-  const indexPath = path.join(distDir, 'index.html');
-  if (!existsSync(indexPath)) {
-    throw new Error(`${indexPath} missing — run your build step before web-game-pack`);
-  }
-  const baseHtml = readFileSync(indexPath, 'utf8');
-  if (!/<head(?:\s[^>]*)?>/i.test(baseHtml) || !/<\/head>/i.test(baseHtml)) {
-    throw new Error('dist/index.html must have a <head> and closing </head>');
-  }
-  if (!baseHtml.includes('./assets/') && cfg.requireRelativeAssets !== false) {
-    throw new Error('Expected relative ./assets/ paths in dist/index.html (set base: "./" in Vite)');
-  }
+  const builds = portalIds.map((id) => {
+    const distDir = path.resolve(root, cfg.portalDistDirs?.[id] || cfg.distDir || 'dist');
+    const indexPath = path.join(distDir, 'index.html');
+    if (!existsSync(indexPath)) {
+      throw new Error(`${indexPath} missing — run your build step before web-game-pack`);
+    }
+    const baseHtml = readFileSync(indexPath, 'utf8');
+    if (!/<head(?:\s[^>]*)?>/i.test(baseHtml) || !/<\/head>/i.test(baseHtml)) {
+      throw new Error(`${indexPath} must have a <head> and closing </head>`);
+    }
+    if (!baseHtml.includes('./assets/') && cfg.requireRelativeAssets !== false) {
+      throw new Error('Expected relative ./assets/ paths in dist/index.html (set base: "./" in Vite)');
+    }
+    return { id, distDir, baseHtml };
+  });
   if (portalIds.includes('y8') && (typeof cfg.y8?.appId !== 'string' || !cfg.y8.appId.trim())) {
     throw new Error('Y8 requires y8.appId in portal.config.json (SDK Initialization page)');
   }
@@ -147,7 +150,7 @@ export function packPortals(root = process.cwd()) {
   console.log(`\n=== web-game-pack · ${slug} v${version} ===\n`);
 
   const results = [];
-  for (const id of portalIds) {
+  for (const { id, distDir, baseHtml } of builds) {
     const stageDir = path.join(outDir, `.stage-${id}`);
     const zipPath = path.join(outDir, `${slug}-v${version}-${id}.zip`);
     rmSync(stageDir, { recursive: true, force: true });

@@ -141,6 +141,22 @@ test('pack audits restrictive builds and removes staging files on rejection', (t
   assert.throws(() => packPortals(root), /must not contain symlinks/);
 });
 
+test('per-portal build folders separate a no-links Y8 bundle from link-enabled standalone bundles', (t) => {
+  withoutAnalyticsEnv(t);
+  captureLabels(t);
+  const root = game(t, { config: { portalDistDirs: { y8: 'dist-y8' } } });
+  writeFileSync(path.join(root, 'dist', 'assets', 'app.js'), 'const feedback="https://github.com/iCodeWoodsGames/feedback";');
+  mkdirSync(path.join(root, 'dist-y8', 'assets'), { recursive: true });
+  writeFileSync(path.join(root, 'dist-y8', 'index.html'), INDEX_HTML);
+  writeFileSync(path.join(root, 'dist-y8', 'assets', 'app.js'), 'console.log("copy-only feedback");');
+  const results = packPortals(root);
+  assert.deepEqual(results.map((result: { id: string }) => result.id), ['crazygames', 'itch', 'y8', 'gamejolt']);
+  const asset = (id: string) => execFileSync('unzip', ['-p', results.find((result: { id: string }) => result.id === id).zipPath, 'assets/app.js'], { encoding: 'utf8' });
+  assert.match(asset('y8'), /copy-only feedback/);
+  assert.match(asset('gamejolt'), /https:\/\/github.com/);
+  assert.throws(() => packPortals(game(t, { config: { portals: ['y8'], portalDistDirs: { y8: 'missing' } } })), /missing.*index.html missing/);
+});
+
 test('external-request allow-list is portal-specific and catches escaped and protocol-relative URLs', () => {
   auditExternalRequests('fetch("https://any.example/path")', 'itch');
   for (const portal of ['y8', 'poki']) {

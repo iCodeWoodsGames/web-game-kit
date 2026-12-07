@@ -95,6 +95,8 @@ CrazyGames builds fail above 1,500 files, 250 MB total or 50 MB initial download
 
 Y8 and strict Poki builds reject literal external URLs (including escaped/protocol-relative ones) in HTML, JS, CSS, JSON and SVG, except their exact SDK URL and SVG's namespace. The audit deliberately fails closed, including URLs in unreachable code: move disallowed links/telemetry out of those bundles. It cannot prove the absence of dynamically assembled URLs; test the packed build with SDK failures and a network log before submission.
 
+When the shared game bundle contains link-enabled feedback or analytics code, create a genuinely separate no-links/no-telemetry Y8 build at compile time. Set `"portalDistDirs": {"y8": "dist-y8"}` to package that build while the other targets use `distDir` (default `dist`). The same map supports a separately sanitized legacy Poki build. Runtime target checks alone do not remove URL literals and will not satisfy the conservative audit.
+
 ## Player analytics controls
 
 ```ts
