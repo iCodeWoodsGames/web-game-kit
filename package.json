@@ -36,8 +36,9 @@
   "scripts": {
     "typecheck": "tsc --noEmit",
     "build": "tsc -p tsconfig.json",
-    "test": "npm run build && node --test tests/sdk.test.ts",
-    "check": "npm run typecheck && npm test"
+    "test": "npm run build && node --import ./scripts/ts-resolve.mjs --test tests/*.test.ts",
+    "test:coverage": "node scripts/unit-coverage.mjs",
+    "check": "npm run typecheck && npm run build && node scripts/unit-coverage.mjs --check"
   },
   "engines": {
     "node": ">=18.0.0"

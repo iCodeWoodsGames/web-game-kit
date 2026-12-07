@@ -1,0 +1,19 @@
+{
+  "tests": [
+    "tests/**/*.test.ts"
+  ],
+  "include": [
+    "src/**/*.ts",
+    "bin/**/*.mjs"
+  ],
+  "exclude": [],
+  "nodeArgs": [
+    "--import",
+    "./scripts/ts-resolve.mjs"
+  ],
+  "floor": {
+    "lines": 67.9,
+    "branches": 59.7,
+    "functions": 56.8
+  }
+}

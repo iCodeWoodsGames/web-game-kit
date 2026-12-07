@@ -2,30 +2,32 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { createHmac } from 'node:crypto';
 import { existsSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
-import {
-  buildGaBaseEvent,
-  createAnalytics,
-  generateUuidV4,
-  resolveAnalyticsBackend,
-  sanitizeGaPart,
-  signGameAnalyticsBody,
-} from '../dist/analytics.js';
+// The package root entry, as games import it.
 import {
   buildFeedbackSlip,
+  buildGaBaseEvent,
   buildGitHubBugUrl,
   buildGitHubIdeaUrl,
   buildMailtoUrl,
+  createAnalytics,
+  createPortalBridge,
   detectBrowserOs,
+  detectLangFromCode,
+  generateUuidV4,
   getFeedbackStrings,
+  resolveAnalyticsBackend,
+  safeStorage,
+  sanitizeGaPart,
+  signGameAnalyticsBody,
   supportsExternalLinks,
-} from '../dist/feedback.js';
-import { createPortalBridge, detectLangFromCode, safeStorage } from '../dist/portal.js';
+} from '../src/index.ts';
 import { packPortals } from '../bin/pack-portals.mjs';
+import { scratchDir, stubGlobals, withoutAnalyticsEnv } from './helpers.ts';
 
-test('portal bridge: safeStorage fallback, language detection & portal capability gating', async () => {
+test('portal bridge: safeStorage fallback, language detection & portal capability gating', async (t) => {
+  stubGlobals(t, { localStorage: undefined, sessionStorage: undefined });
   safeStorage.set('kit_test_k', 'v123');
   assert.equal(safeStorage.get('kit_test_k'), 'v123');
   safeStorage.remove('kit_test_k');
@@ -207,8 +209,10 @@ test('feedback: strict outbound-link gate on ad portals & pre-filled links on it
   );
 });
 
-test('web-game-pack CLI: packs 4 compliant portal ZIPs & respects Poki/Playhop isolation', () => {
-  const tmp = mkdtempSync(path.join(os.tmpdir(), 'wgk-pack-'));
+test('web-game-pack CLI: packs 4 compliant portal ZIPs & respects Poki/Playhop isolation', (t) => {
+  withoutAnalyticsEnv(t);
+  t.mock.method(console, 'log', () => {});
+  const tmp = mkdtempSync(path.join(scratchDir(), 'wgk-pack-'));
   try {
     mkdirSync(path.join(tmp, 'dist', 'assets'), { recursive: true });
     writeFileSync(path.join(tmp, 'package.json'), JSON.stringify({ name: 'sample-game', version: '2.1.0' }));
@@ -265,7 +269,7 @@ test('web-game-pack CLI: packs 4 compliant portal ZIPs & respects Poki/Playhop i
     rmSync(path.join(tmp, 'dist-portals'), { recursive: true, force: true });
     const binLink = path.join(tmp, 'web-game-pack-link');
     symlinkSync(path.resolve(import.meta.dirname, '..', 'bin', 'pack-portals.mjs'), binLink);
-    const out = execFileSync('node', [binLink, '--root', tmp], { encoding: 'utf8' });
+    const out = execFileSync(process.execPath, [binLink, '--root', tmp], { encoding: 'utf8' });
     assert.ok(out.includes('web-game-pack · sample-game v2.1.0'));
     assert.equal(existsSync(path.join(tmp, 'dist-portals', 'sample-game-v2.1.0-poki.zip')), true);
   } finally {
