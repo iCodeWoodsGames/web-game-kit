@@ -189,6 +189,7 @@ export declare class PortalBridge<TIap extends string = string> {
     gameplayStop(): void;
     happytime(): void;
     requestRewardedAd(placement: string): Promise<RewardedAdResult>;
+    /** Asks the portal for an interstitial at a natural break. Resolves true only when the portal reports that an ad played. */
     requestMidgameAd(opts?: {
         noAds?: boolean;
         nowMs?: number;

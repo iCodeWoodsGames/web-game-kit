@@ -542,6 +542,42 @@ test('CrazyGames and Poki midgames: SDK errors count as not shown and the game r
   assert.deepEqual(log, ['pause:true', 'pause:false', 'gameplay:on', 'gameplay:off', 'pause:true', 'pause:false', 'gameplay:on']);
 });
 
+test('a Poki midgame counts as shown only when an ad starts: a rejected, empty or stalled break does not', async (t) => {
+  let respond: (onStart?: () => void) => Promise<void> = async () => {};
+  const log: string[] = [];
+  const spy = funnelSpy();
+  const bridge = await bridgeOn(
+    t,
+    {
+      PokiSDK: {
+        commercialBreak: (onStart?: () => void) => respond(onStart),
+        gameplayStart: () => log.push('gameplay:on'),
+        gameplayStop: () => log.push('gameplay:off'),
+      },
+    },
+    { analytics: spy.analytics, adTimeoutMs: 10_000 },
+  );
+  bridge.setHooks({ onAdPause: (active) => log.push(`pause:${active}`) });
+  bridge.gameplayStart();
+
+  respond = () => Promise.reject(new Error('ad blocked'));
+  assert.equal(await bridge.requestMidgameAd(), false, 'the SDK rejected the break');
+  respond = async () => {};
+  assert.equal(await bridge.requestMidgameAd(), false, 'Poki played no ad this time');
+  respond = async (onStart) => onStart?.();
+  assert.equal(await bridge.requestMidgameAd(), true);
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  respond = () => new Promise(() => {});
+  const stalled = bridge.requestMidgameAd();
+  t.mock.timers.tick(10_000);
+  assert.equal(await stalled, false, 'no ad started before adTimeoutMs');
+
+  assert.deepEqual(spy.events, ['midgame:skipped', 'midgame:skipped', 'midgame:shown', 'midgame:skipped']);
+  assert.deepEqual(log, ['gameplay:on', ...Array(4).fill(['gameplay:off', 'pause:true', 'pause:false', 'gameplay:on']).flat()]);
+  assert.equal(bridge.adInProgress, false);
+});
+
 test('purchaseIap buys through Playhop payments, always succeeds in a dev preview and is refused elsewhere', async (t) => {
   let fail = false;
   const bought: unknown[] = [];

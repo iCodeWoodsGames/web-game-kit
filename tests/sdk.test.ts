@@ -56,7 +56,12 @@ test('midgame pacing: Poki and CrazyGames SDKs pace ads, other ad portals keep t
   const savedWindow = g.window;
   try {
     let pokiBreaks = 0;
-    g.window = { PokiSDK: { init: async () => {}, commercialBreak: async () => { pokiBreaks += 1; }, gameplayStart() {}, gameplayStop() {} } };
+    // A break that plays an ad calls onStart; one that settles without calling it is not counted as shown.
+    const commercialBreak = async (onStart?: () => void) => {
+      pokiBreaks += 1;
+      onStart?.();
+    };
+    g.window = { PokiSDK: { init: async () => {}, commercialBreak, gameplayStart() {}, gameplayStop() {} } };
     const poki = createPortalBridge({ validIapIds: [] as const });
     await poki.init();
     assert.equal(poki.provider, 'poki');

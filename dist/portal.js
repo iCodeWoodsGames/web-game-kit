@@ -363,6 +363,7 @@ export class PortalBridge {
         }
         return finish({ rewarded: false, reason: 'unavailable' });
     }
+    /** Asks the portal for an interstitial at a natural break. Resolves true only when the portal reports that an ad played. */
     async requestMidgameAd(opts) {
         if (opts?.noAds || this.adInProgress || this.provider === 'standalone' || !this.sdkReady) {
             this.analytics?.trackMidgame(false);
@@ -399,8 +400,12 @@ export class PortalBridge {
                 }), false, this.adTimeoutMs);
             }
             else if (this.provider === 'poki' && this.pokiSdk?.commercialBreak) {
-                await withTimeout(this.pokiSdk.commercialBreak(), undefined, this.adTimeoutMs);
-                shown = true;
+                // The break settles whether or not Poki played an ad (and may reject); only onStart says one started.
+                let started = false;
+                await withTimeout(this.pokiSdk.commercialBreak(() => {
+                    started = true;
+                }), undefined, this.adTimeoutMs);
+                shown = started;
             }
         }
         catch {
