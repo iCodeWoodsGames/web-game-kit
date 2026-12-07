@@ -11,7 +11,7 @@ Zero-dependency commercial HTML5 web-game SDK shared across **iCodeWoodsGames** 
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.1.0
+npm install github:iCodeWoodsGames/web-game-kit#v1.1.1
 ```
 
 ## Quickstart
