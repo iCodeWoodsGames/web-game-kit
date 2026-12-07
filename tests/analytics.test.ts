@@ -106,6 +106,83 @@ test('resolveAnalyticsBackend sends nothing without a usable config', () => {
   }
   assert.equal(resolveAnalyticsBackend('itch', 'playhop', { ymCounterId: 42 }), 'yandex_metrica', 'a live Playhop SDK on any build');
   assert.equal(resolveAnalyticsBackend('itch', 'poki', GA), 'none', 'a live Poki SDK on any build');
+  assert.equal(resolveAnalyticsBackend('y8', 'standalone', GA), 'none');
+  assert.equal(resolveAnalyticsBackend('itch', 'y8', GA), 'none');
+  assert.equal(resolveAnalyticsBackend('gamejolt', 'standalone', GA), 'gameanalytics');
+});
+
+test('production host allow-list includes real portal iframe subdomains, not suffix lookalikes', async (t) => {
+  for (const hostname of ['gamejolt.net', 'serve.gamejolt.net', 'cdn-files.gamejolt.net', 'play.itch.zone', 'foo.game-files.crazygames.com', 'evilgamejolt.net', 'gamejolt.net.evil.example', 'itch.zone']) {
+    const { ga, page } = gaPage(t);
+    page.win.location = { search: '', hostname };
+    const a = createAnalytics({
+      gamePrefix: 'demo',
+      allowedHosts: ['gamejolt.net', '*.gamejolt.net', '*.itch.zone', '*.game-files.crazygames.com'],
+    });
+    const expected = !hostname.includes('evil') && hostname !== 'itch.zone';
+    assert.equal(a.init(ITCH), expected ? 'gameanalytics' : 'none', hostname);
+    await a.flush();
+    assert.equal(ga.inits(), expected ? 1 : 0);
+    a.resetForTest();
+  }
+});
+
+test('player opt-out persists, drops queued events and aborts in-flight work; opt-in starts a fresh session', async (t) => {
+  const { ga, page, storage } = gaPage(t, { server: { holdInit: true } });
+  const a = createAnalytics({ gamePrefix: 'demo' });
+  assert.equal(a.isEnabled(), true);
+  a.setEnabled(true);
+  a.init(ITCH);
+  await waitFor(() => ga.inits() === 1, 'held GA init');
+  a.trackEvent('queued');
+  a.setEnabled(false);
+  assert.equal(a.isEnabled(), false);
+  assert.equal(a.getBackend(), 'none');
+  assert.equal(storage.getItem('demo_analytics_disabled'), '1');
+  assert.equal(page.cleared.length, 1);
+  a.setEnabled(false);
+  ga.release();
+  await a.flush();
+  assert.equal(ga.batches().length, 0);
+  const reloaded = createAnalytics({ gamePrefix: 'demo' });
+  assert.equal(reloaded.init(ITCH), 'none');
+  a.trackError('runtime', 'still local');
+  assert.deepEqual(a.getRecentErrors(), ['[runtime] still local']);
+  ga.opts.holdInit = false;
+  a.setEnabled(true);
+  await a.flush();
+  assert.equal(ga.inits(), 2);
+  assert.equal(page.timers.length, 2);
+  assert.equal(ga.batches().flat().some((event) => String(event.event_id).includes('queued')), false);
+  a.resetForTest();
+});
+
+test('opting out before signing finishes prevents both init and event requests', async (t) => {
+  const { ga } = gaPage(t);
+  const a = createAnalytics({ gamePrefix: 'demo' });
+  a.init(ITCH);
+  a.setEnabled(false);
+  await new Promise((resolve) => setTimeout(resolve, 20));
+  assert.equal(ga.inits(), 0);
+  a.setEnabled(true);
+  await a.flush();
+  await waitFor(() => ga.batches().length > 0, 'opt-in session flush');
+  await new Promise((resolve) => setImmediate(resolve));
+  const before = ga.batches().length;
+  a.trackEvent('race');
+  const pending = a.flush();
+  await Promise.resolve();
+  a.setEnabled(false);
+  await pending;
+  assert.equal(ga.batches().length, before);
+});
+
+test('opt-out works before init, without a browser and with blocked storage', (t) => {
+  stubGlobals(t, { window: undefined, localStorage: blockedStorage });
+  const a = createAnalytics({ gamePrefix: 'demo' });
+  a.setEnabled(false);
+  a.setEnabled(true);
+  assert.equal(a.isEnabled(), true);
 });
 
 test('sanitizeGaPart makes GameAnalytics-safe, length-capped, never empty segments', () => {
@@ -480,7 +557,7 @@ test('resetForTest stops the flush timer and clears the session so a fresh one c
   assert.equal(a.init(ITCH), 'gameanalytics');
   await a.flush();
   assert.equal(ga.inits(), 2, 'a fresh session');
-  assert.equal(page.timers.length, 1, 'page listeners are bound only once');
+  assert.equal(page.timers.length, 2, 'the periodic flush restarts for the new session');
 });
 
 test('Yandex Metrica: init sends visit params and every tracker reaches a prefixed goal', async (t) => {

@@ -113,6 +113,8 @@ test('a standalone build gates ads, IAP and outbound links by its build target',
     poki: [true, true, false, false],
     crazygames: [true, true, false, false],
     playhop: [true, true, true, false],
+    y8: [false, false, false, false],
+    gamejolt: [false, false, false, true],
   };
   for (const [target, gates] of Object.entries(expected)) {
     stubGlobals(t, { window: { __PORTAL_TARGET__: target } });
@@ -125,6 +127,172 @@ test('a standalone build gates ads, IAP and outbound links by its build target',
       target,
     );
   }
+});
+
+function y8Page(sdk: Record<string, unknown>, config: unknown = { appId: 'app', gameId: 'game' }) {
+  const events = new EventTarget();
+  const win: Record<string, unknown> = {
+    __PORTAL_TARGET__: 'y8',
+    __Y8_CONFIG__: config,
+    addEventListener: events.addEventListener.bind(events),
+    removeEventListener: events.removeEventListener.bind(events),
+    y8: { sdk: () => sdk, emitReadyEvent: () => events.dispatchEvent(new Event('y8sdk.ready')) },
+  };
+  return { win, events };
+}
+
+test('Y8 init handles SDK ready before/after init, disables automatic login, and enables ads only with a game ID', async (t) => {
+  const calls: unknown[] = [];
+  const sdk = { init: (...args: unknown[]) => calls.push(args), showAd: async () => {} };
+  const page = y8Page(sdk);
+  const bridge = await bridgeOn(t, page.win);
+  assert.deepEqual(calls, [[{ appId: 'app', autoLogin: false }, { gameId: 'game' }]]);
+  assert.deepEqual([bridge.provider, bridge.sdkReady, bridge.hasLiveAds(), bridge.pacesAdsItself(), bridge.supportsExternalLinks()], ['y8', true, true, true, false]);
+
+  const adFree = await bridgeOn(t, page.win, { y8: { appId: 'override' } });
+  assert.deepEqual(calls.at(-1), [{ appId: 'override', autoLogin: false }, undefined]);
+  assert.equal(adFree.hasLiveAds(), false);
+  assert.deepEqual(await adFree.requestRewardedAd('bonus'), { rewarded: false, reason: 'unavailable' });
+  assert.equal(await adFree.requestMidgameAd(), false);
+
+  const late = y8Page(sdk);
+  const global = late.win.y8;
+  delete late.win.y8;
+  stubGlobals(t, { window: late.win });
+  const delayed = createPortalBridge();
+  const pending = delayed.init();
+  late.win.y8 = global;
+  late.events.dispatchEvent(new Event('y8sdk.ready'));
+  await pending;
+  assert.equal(delayed.provider, 'y8');
+});
+
+test('Y8 missing configuration, init failures and load/init timeouts stay playable without ads', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const config of [undefined, {}, { appId: '' }]) {
+    const page = y8Page({ init() {} }, null);
+    page.win.__Y8_CONFIG__ = config;
+    const bridge = await bridgeOn(t, page.win);
+    assert.deepEqual([bridge.provider, bridge.sdkReady], ['standalone', false]);
+  }
+  for (const init of [() => Promise.reject(new Error('offline')), () => { throw new Error('SDK bug'); }]) {
+    const bridge = await bridgeOn(t, y8Page({ init }).win);
+    assert.equal(bridge.provider, 'standalone');
+    assert.equal(bridge.isAdBlocked(), true);
+  }
+  for (const loaded of [false, true]) {
+    const page = y8Page({ init: () => new Promise(() => {}) });
+    if (!loaded) delete page.win.y8;
+    stubGlobals(t, { window: page.win });
+    const bridge = createPortalBridge({ initTimeoutMs: 100 });
+    const pending = bridge.init();
+    await settle();
+    t.mock.timers.tick(100);
+    await pending;
+    assert.equal(bridge.sdkReady, false);
+  }
+  const noAdsApi = await bridgeOn(t, y8Page({ init() {} }).win);
+  assert.equal(noAdsApi.hasLiveAds(), false);
+  const errors: string[] = [];
+  const analytics = { trackError: (_type: string, message: string) => errors.push(message) } as unknown as PlatformAnalytics;
+  await bridgeOn(t, y8Page({ init: () => { throw new Error('SDK failed'); } }).win, { analytics });
+  assert.match(errors[0], /SDK failed/);
+  stubGlobals(t, { window: undefined });
+  assert.equal(createPortalBridge({ defaultTarget: 'y8' }).supportsAds(), false);
+  assert.equal(createPortalBridge({ defaultTarget: 'y8', y8: { appId: 'app', gameId: 'id' } }).supportsAds(), true);
+  const brokenFactory = y8Page({ init() {} });
+  brokenFactory.win.y8 = { sdk: () => { throw new Error('SDK unavailable'); }, emitReadyEvent: () => brokenFactory.events.dispatchEvent(new Event('y8sdk.ready')) };
+  assert.equal((await bridgeOn(t, brokenFactory.win)).sdkReady, false);
+});
+
+test('async SDK tags may load later; missing SDKs stop waiting at initTimeoutMs', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const target of ['crazygames', 'poki', 'playhop']) {
+    const win: Record<string, unknown> = { __PORTAL_TARGET__: target };
+    stubGlobals(t, { window: win });
+    const bridge = createPortalBridge({ initTimeoutMs: 50 });
+    const pending = bridge.init();
+    t.mock.timers.tick(25);
+    await settle();
+    if (target === 'crazygames') win.CrazyGames = { SDK: {} };
+    if (target === 'poki') win.PokiSDK = {};
+    if (target === 'playhop') win.YaGames = { init: async () => ({}) };
+    t.mock.timers.tick(25);
+    await pending;
+    assert.equal(bridge.provider, target);
+  }
+  stubGlobals(t, { window: { __PORTAL_TARGET__: 'poki' } });
+  const missing = createPortalBridge({ initTimeoutMs: 10 });
+  const pending = missing.init();
+  t.mock.timers.tick(10);
+  await pending;
+  assert.equal(missing.provider, 'standalone');
+});
+
+test('Y8 rewarded and midgame results follow callbacks, not promise fulfillment, and skipped ads never pause', async (t) => {
+  type Ad = {
+    type: string; beforeAd(): void; afterAd(): void; beforeReward(show: () => void): void;
+    adViewed(): void; adBreakDone(info: { breakStatus: string }): void;
+  };
+  let respond: (ad: Ad) => void = () => {};
+  const sdk = { init() {}, showAd: async (ad: Ad) => respond(ad) };
+  const spy = funnelSpy();
+  const bridge = await bridgeOn(t, y8Page(sdk).win, { analytics: spy.analytics });
+  const pauses: boolean[] = [];
+  bridge.setHooks({ onAdPause: (active) => pauses.push(active) });
+  bridge.gameplayStart();
+  respond = (ad) => { ad.adBreakDone({ breakStatus: 'frequencyCapped' }); };
+  assert.equal(await bridge.requestMidgameAd(), false);
+  assert.deepEqual(pauses, []);
+  respond = (ad) => {
+    assert.equal(ad.type, 'reward');
+    ad.beforeReward(() => {});
+    ad.beforeAd();
+    ad.adViewed();
+    ad.afterAd();
+    ad.adBreakDone({ breakStatus: 'viewed' });
+  };
+  assert.deepEqual(await bridge.requestRewardedAd('bonus'), { rewarded: true, reason: 'completed' });
+  assert.deepEqual(pauses, [true, false]);
+  respond = (ad) => ad.adBreakDone({ breakStatus: 'viewed' });
+  assert.equal((await bridge.requestRewardedAd('bonus')).rewarded, false, 'a status without adViewed grants nothing');
+  for (const status of ['dismissed', 'noAdPreloaded', 'error', 'notReady']) {
+    respond = (ad) => ad.adBreakDone({ breakStatus: status });
+    assert.equal((await bridge.requestRewardedAd('bonus')).rewarded, false);
+  }
+  respond = (ad) => { ad.beforeAd(); ad.adBreakDone({ breakStatus: 'dismissed' }); };
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1000 }), true);
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1001 }), true, 'Y8 paces its own ads');
+  assert.equal(bridge.adInProgress, false);
+});
+
+test('Y8 timeouts and rejected requests release the UI; late callbacks cannot pause or reward', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let saved: { beforeAd(): void; beforeReward(show: () => void): void; adViewed(): void; afterAd(): void; adBreakDone(info: { breakStatus: string }): void };
+  let failure = false;
+  const errors: string[] = [];
+  const analytics = { ...funnelSpy().analytics, trackError: (_type: string, message: string) => errors.push(message) } as unknown as PlatformAnalytics;
+  const bridge = await bridgeOn(t, y8Page({
+    init() {},
+    showAd: (ad: typeof saved) => { saved = ad; return failure ? Promise.reject(new Error('offline')) : Promise.resolve(); },
+  }).win, { adTimeoutMs: 10, analytics });
+  const pauses: boolean[] = [];
+  bridge.setHooks({ onAdPause: (active) => pauses.push(active) });
+  const pending = bridge.requestRewardedAd('bonus');
+  await settle();
+  saved!.beforeAd();
+  t.mock.timers.tick(10);
+  assert.deepEqual(await pending, { rewarded: false, reason: 'error' });
+  saved!.beforeAd();
+  saved!.beforeReward(() => assert.fail('must not show an expired request'));
+  saved!.adViewed();
+  saved!.afterAd();
+  saved!.adBreakDone({ breakStatus: 'viewed' });
+  assert.deepEqual(pauses, [true, false]);
+  failure = true;
+  assert.equal((await bridge.requestRewardedAd('bonus')).reason, 'error');
+  assert.equal(errors.length, 1);
+  assert.equal(bridge.adInProgress, false);
 });
 
 test('getTarget falls back to defaultTarget (itch unless configured) when the build is not annotated', (t) => {

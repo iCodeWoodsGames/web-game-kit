@@ -22,7 +22,7 @@ export interface FeedbackStrings {
 }
 export declare const FEEDBACK_STRINGS: Record<KitLang, FeedbackStrings>;
 export declare function getFeedbackStrings(lang: string): FeedbackStrings;
-/** Strictly disables outbound links on ad portals (Poki / CrazyGames / Playhop). */
+/** Strictly disables outbound links on Y8 and ad portals. */
 export declare function supportsExternalLinks(target: PortalTarget, provider: PortalProvider): boolean;
 export declare function detectBrowserOs(ua?: string, touchPoints?: number): string;
 export interface FeedbackSlip {

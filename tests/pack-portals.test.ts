@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
-import { packPortals } from '../bin/pack-portals.mjs';
+import { auditExternalRequests, checkPortalLimits, packPortals } from '../bin/pack-portals.mjs';
 import { scratchDir, withoutAnalyticsEnv } from './helpers.ts';
 
 const BIN = path.resolve(import.meta.dirname, '..', 'bin', 'pack-portals.mjs');
@@ -29,7 +29,7 @@ function game(t: TestContext, { pkg = { name: 'sample-game', version: '2.1.0' },
     writeFileSync(path.join(root, distDir, 'index.html'), html);
     writeFileSync(path.join(root, distDir, 'assets', 'app.js'), 'console.log("game");');
   }
-  if (config) writeFileSync(path.join(root, 'portal.config.json'), JSON.stringify(config));
+  if (config) writeFileSync(path.join(root, 'portal.config.json'), JSON.stringify({ y8: { appId: 'test-app' }, ...config }));
   if (env !== undefined) writeFileSync(path.join(root, '.env.analytics.local'), env);
   return root;
 }
@@ -74,10 +74,102 @@ test('web-game-pack names ZIPs after the config slug or the unscoped package nam
   const results = packPortals(unnamed);
   assert.deepEqual(
     results.map((r: { zipPath: string }) => path.relative(unnamed, r.zipPath)),
-    ['crazygames', 'poki', 'itch'].map((id) => path.join('out', 'zips', `game-v1.0.0-${id}.zip`)),
+    ['crazygames', 'itch', 'y8', 'gamejolt'].map((id) => path.join('out', 'zips', `game-v1.0.0-${id}.zip`)),
     'an empty portals list packs the default portals',
   );
   assert.ok(results.every((r: { sizeBytes: number }) => r.sizeBytes > 0));
+});
+
+test('default targets require a real Y8 app configuration; legacy portals remain opt-in', (t) => {
+  withoutAnalyticsEnv(t);
+  captureLabels(t);
+  for (const y8 of [undefined, {}, { appId: 42 }, { appId: '  ' }]) {
+    assert.throws(() => packPortals(game(t, { config: { y8 } })), /Y8 requires y8.appId/);
+  }
+  assert.throws(() => packPortals(game(t)), /Y8 requires y8.appId/);
+  for (const id of ['toString', '__proto__']) {
+    assert.throws(() => packPortals(game(t, { config: { portals: [id] } })), /Unsupported portal id/);
+  }
+  assert.throws(() => packPortals(game(t, { html: '<html>./assets/</html>', config: { portals: ['itch'] } })), /closing <\/head>/);
+});
+
+test('Y8 is async, has public app/optional ad IDs and no telemetry; Game Jolt is SDK-free with its own analytics keys', (t) => {
+  withoutAnalyticsEnv(t);
+  captureLabels(t);
+  const root = game(t, {
+    config: { portals: ['y8', 'gamejolt'], y8: { appId: 'app</script>', gameId: 'game-id' } },
+    env: 'GA_GAME_KEY=shared\nGA_SECRET_KEY=secret\nGA_GAMEJOLT_GAME_KEY=gj-key',
+  });
+
+  test('packing preserves CSP before injected scripts and supports a head without game scripts', (t) => {
+    withoutAnalyticsEnv(t);
+    captureLabels(t);
+    for (const script of ['', '<script src="./assets/app.js"></script>']) {
+      const html = `<html><head><meta http-equiv="Content-Security-Policy" content="script-src 'self'"><title>x</title>${script}</head><body>./assets/</body></html>`;
+      const [result] = packPortals(game(t, { html, config: { portals: ['y8'] } }));
+      const packed = readZipHtml(result.zipPath);
+      assert.ok(packed.indexOf('Content-Security-Policy') < packed.indexOf('__PORTAL_TARGET__'));
+      assert.ok(packed.indexOf('__PORTAL_TARGET__') < packed.indexOf('y8.min.js'));
+      if (script) assert.ok(packed.indexOf('y8.min.js') < packed.indexOf(script));
+    }
+  });
+  const [y8, gj] = packPortals(root);
+  const y8Html = readZipHtml(y8.zipPath);
+  assert.match(y8Html, /y8\.min\.js" async/);
+  assert.match(y8Html, /"appId":"app\\u003c\/script>","gameId":"game-id"/);
+  assert.ok(y8Html.indexOf('__PORTAL_TARGET__') < y8Html.indexOf('type="module"'));
+  assert.ok(!y8Html.includes('__ANALYTICS_CONFIG__'));
+  assert.equal(y8.analytics, null);
+  assert.deepEqual(gj.analytics, { gaGameKey: 'gj-key', gaSecretKey: 'secret', gaSandbox: false });
+  assert.match(readZipHtml(gj.zipPath), /__PORTAL_TARGET__="gamejolt"/);
+  assert.ok(!readZipHtml(gj.zipPath).includes('y8.min.js'));
+});
+
+test('pack audits restrictive builds and removes staging files on rejection', (t) => {
+  withoutAnalyticsEnv(t);
+  captureLabels(t);
+  for (const portal of ['poki', 'y8']) {
+    const root = game(t, { config: { portals: [portal] } });
+    writeFileSync(path.join(root, 'dist', 'assets', 'app.js'), 'fetch("https://tracker.example/events")');
+    assert.throws(() => packPortals(root), /external-request audit rejected/);
+    assert.ok(!existsSync(path.join(root, 'dist-portals', `.stage-${portal}`)));
+    assert.equal(readdirSync(path.join(root, 'dist-portals')).length, 0);
+  }
+  const root = game(t, { config: { portals: ['itch'] } });
+  symlinkSync(path.join(root, 'package.json'), path.join(root, 'dist', 'linked.json'));
+  assert.throws(() => packPortals(root), /must not contain symlinks/);
+});
+
+test('external-request allow-list is portal-specific and catches escaped and protocol-relative URLs', () => {
+  auditExternalRequests('fetch("https://any.example/path")', 'itch');
+  for (const portal of ['y8', 'poki']) {
+    auditExternalRequests('const local="./assets/main.js"; <svg xmlns="http://www.w3.org/2000/svg">', portal);
+    assert.throws(() => auditExternalRequests('fetch("//bad.example/x")', portal), /rejected/);
+    assert.throws(() => auditExternalRequests('fetch("https:\\/\\/bad.example/x")', portal), /rejected/);
+    assert.throws(() => auditExternalRequests('src="https://cdn.y8.com/other.js"', portal), /rejected/);
+  }
+  auditExternalRequests('src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js"', 'poki');
+  auditExternalRequests('src="https://cdn.y8.com/minimal-sdk/2-0/y8.min.js"', 'y8');
+});
+
+test('CrazyGames enforces file, total and initial-download limits including mobile homepage mode', (t) => {
+  const MB = 1_000_000;
+  const stats = { fileCount: 1500, totalBytes: 250 * MB, initialBytes: 50 * MB };
+  checkPortalLimits('crazygames', stats);
+  assert.throws(() => checkPortalLimits('crazygames', { ...stats, fileCount: 1501 }), /1,500 files/);
+  assert.throws(() => checkPortalLimits('crazygames', { ...stats, totalBytes: 250 * MB + 1 }), /250 MB/);
+  assert.throws(() => checkPortalLimits('crazygames', { ...stats, initialBytes: 50 * MB + 1 }), /50 MB/);
+  assert.throws(() => checkPortalLimits('crazygames', stats, true), /20 MB/);
+  checkPortalLimits('crazygames', { ...stats, initialBytes: 20 * MB }, true);
+  checkPortalLimits('itch', { fileCount: 9999, totalBytes: Infinity, initialBytes: Infinity });
+
+  withoutAnalyticsEnv(t);
+  captureLabels(t);
+  for (const initialFiles of [[], ['missing'], ['assets/app.js'], 'index.html']) {
+    assert.throws(() => packPortals(game(t, { config: { portals: ['crazygames'], initialFiles } })), /initialFiles/);
+  }
+  const root = game(t, { config: { portals: ['crazygames'], initialFiles: ['index.html'], crazygamesMobile: true } });
+  assert.equal(packPortals(root).length, 1);
 });
 
 test('web-game-pack analytics: shell variables beat .env.analytics.local and per-portal keys beat shared ones', (t) => {

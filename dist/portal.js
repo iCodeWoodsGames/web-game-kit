@@ -95,6 +95,20 @@ export const safeStorage = {
         }
     },
 };
+async function waitForSdk(target, timeoutMs) {
+    let remaining = timeoutMs;
+    const startedAt = Date.now();
+    let waited = 0;
+    const available = () => target === 'crazygames' ? Boolean(window.CrazyGames?.SDK) :
+        target === 'poki' ? Boolean(window.PokiSDK) : Boolean(window.YaGames?.init);
+    while (!available() && remaining > 0) {
+        const delay = Math.min(25, remaining);
+        await new Promise((resolve) => setTimeout(resolve, delay));
+        waited += delay;
+        remaining = Math.max(0, timeoutMs - Math.max(waited, Date.now() - startedAt));
+    }
+    return remaining;
+}
 function withTimeout(promise, fallback, ms) {
     return new Promise((resolve) => {
         let settled = false;
@@ -133,6 +147,8 @@ export class PortalBridge {
     yaPlayer = null;
     yaPayments = null;
     pokiSdk = null;
+    y8Sdk = null;
+    y8AdsEnabled = false;
     hooks = null;
     midgameCooldownMs;
     cloudSaveKey;
@@ -143,6 +159,7 @@ export class PortalBridge {
     initTimeoutMs;
     adTimeoutMs;
     analytics;
+    y8Config;
     constructor(opts = {}) {
         this.midgameCooldownMs = Math.max(180_000, opts.midgameCooldownMs ?? 185_000);
         this.cloudSaveKey = opts.cloudSaveKey ?? 'game_save';
@@ -153,6 +170,7 @@ export class PortalBridge {
         this.initTimeoutMs = opts.initTimeoutMs ?? 6_000;
         this.adTimeoutMs = opts.adTimeoutMs ?? 35_000;
         this.analytics = opts.analytics;
+        this.y8Config = opts.y8;
     }
     setHooks(hooks) {
         this.hooks = hooks;
@@ -166,31 +184,33 @@ export class PortalBridge {
     }
     /** Poki and CrazyGames pace midgame ads in their SDKs; a client-side cooldown would only drop ad opportunities. */
     pacesAdsItself() {
-        return this.provider === 'poki' || this.provider === 'crazygames';
+        return this.provider === 'poki' || this.provider === 'crazygames' || this.provider === 'y8';
     }
     hasLiveAds() {
-        return this.provider === 'crazygames' || this.provider === 'playhop' || this.provider === 'poki';
+        return this.provider === 'crazygames' || this.provider === 'playhop' || this.provider === 'poki' ||
+            (this.provider === 'y8' && this.y8AdsEnabled);
     }
     /** True when built for an ad portal, or when a live ad SDK is active. */
     supportsAds() {
         const t = this.getTarget();
-        return this.hasLiveAds() || t === 'crazygames' || t === 'playhop' || t === 'poki' || t === 'dev';
+        return this.hasLiveAds() || t === 'crazygames' || t === 'playhop' || t === 'poki' || t === 'dev' ||
+            (t === 'y8' && Boolean((this.y8Config ?? (typeof window === 'undefined' ? undefined : window.__Y8_CONFIG__))?.gameId));
     }
     /** True when built for an ad portal whose SDK failed to load (e.g. adblocker). */
     isAdBlocked() {
         const t = this.getTarget();
-        return (t === 'crazygames' || t === 'playhop' || t === 'poki') && !this.hasLiveAds();
+        return this.supportsAds() && t !== 'dev' && !this.hasLiveAds();
     }
     /** Native IAP is strictly limited to Playhop / explicit dev preview. */
     supportsIap() {
         return this.provider === 'playhop' || this.getTarget() === 'playhop' || this.getTarget() === 'dev';
     }
-    /** Strictly disables outbound links on ad portals (Poki / CrazyGames / Playhop). */
+    /** Game Jolt and itch allow outbound links; Y8 and ad portals do not. */
     supportsExternalLinks() {
         if (this.provider !== 'standalone')
             return false;
         const t = this.getTarget();
-        return t === 'itch' || t === 'dev';
+        return t === 'itch' || t === 'dev' || t === 'gamejolt';
     }
     async init() {
         if (this.initialized || typeof window === 'undefined')
@@ -198,8 +218,46 @@ export class PortalBridge {
         this.initialized = true;
         let detectedLang = null;
         try {
+            const target = this.getTarget();
+            let timeoutMs = this.initTimeoutMs;
+            if (target === 'y8') {
+                const config = this.y8Config ?? window.__Y8_CONFIG__;
+                if (!config?.appId)
+                    throw new Error('Y8 requires an appId from its SDK Initialization page');
+                let onReady;
+                const startedAt = Date.now();
+                try {
+                    this.y8Sdk = await withTimeout(new Promise((resolve, reject) => {
+                        onReady = () => {
+                            try {
+                                resolve(window.y8.sdk());
+                            }
+                            catch (error) {
+                                reject(error);
+                            }
+                        };
+                        window.addEventListener('y8sdk.ready', onReady, { once: true });
+                        window.y8?.emitReadyEvent();
+                    }), null, timeoutMs);
+                }
+                finally {
+                    window.removeEventListener('y8sdk.ready', onReady);
+                }
+                if (!this.y8Sdk)
+                    throw new Error('Y8 SDK load timed out');
+                const ready = await withTimeout(Promise.resolve(this.y8Sdk.init({ appId: config.appId, autoLogin: false }, config.gameId ? { gameId: config.gameId } : undefined)).then(() => true), false, Math.max(0, timeoutMs - (Date.now() - startedAt)));
+                if (!ready)
+                    throw new Error('Y8 SDK initialization failed or timed out');
+                this.provider = 'y8';
+                this.sdkReady = true;
+                this.y8AdsEnabled = Boolean(config.gameId && this.y8Sdk.showAd);
+                return null;
+            }
+            if (target === 'crazygames' || target === 'poki' || target === 'playhop') {
+                timeoutMs = await waitForSdk(target, timeoutMs);
+            }
             if (window.YaGames?.init) {
-                this.yaSdk = await withTimeout(window.YaGames.init(), null, this.initTimeoutMs);
+                this.yaSdk = await withTimeout(window.YaGames.init(), null, timeoutMs);
                 if (this.yaSdk) {
                     this.provider = 'playhop';
                     this.sdkReady = true;
@@ -236,19 +294,20 @@ export class PortalBridge {
             }
             else if (window.CrazyGames?.SDK) {
                 this.cgSdk = window.CrazyGames.SDK;
-                await withTimeout(Promise.resolve(this.cgSdk.init?.()), undefined, this.initTimeoutMs);
+                await withTimeout(Promise.resolve(this.cgSdk.init?.()), undefined, timeoutMs);
                 this.provider = 'crazygames';
                 this.sdkReady = true;
                 this.cgSdk.game?.loadingStart?.();
             }
             else if (window.PokiSDK) {
                 this.pokiSdk = window.PokiSDK;
-                await withTimeout(Promise.resolve(this.pokiSdk.init?.()), undefined, this.initTimeoutMs);
+                await withTimeout(Promise.resolve(this.pokiSdk.init?.()), undefined, timeoutMs);
                 this.provider = 'poki';
                 this.sdkReady = true;
             }
         }
-        catch {
+        catch (error) {
+            this.analytics?.trackError('runtime', `Portal SDK initialization: ${String(error)}`, 'portal');
             this.provider = 'standalone';
             this.sdkReady = false;
         }
@@ -305,6 +364,11 @@ export class PortalBridge {
         if (this.adInProgress)
             return { rewarded: false, reason: 'busy' };
         this.analytics?.trackAd(placement, 'start');
+        if (this.provider === 'y8') {
+            const result = await this.requestY8Ad('reward', placement);
+            this.analytics?.trackAd(placement, result.rewarded ? 'complete' : 'error');
+            return result;
+        }
         if (this.provider === 'standalone') {
             if (this.getTarget() === 'dev' || (this.standaloneInstantReward && !this.isAdBlocked())) {
                 this.analytics?.trackAd(placement, 'complete');
@@ -369,6 +433,12 @@ export class PortalBridge {
             this.analytics?.trackMidgame(false);
             return false;
         }
+        if (this.provider === 'y8') {
+            const result = await this.requestY8Ad('next', 'midgame');
+            const shown = result.reason === 'completed' || result.reason === 'cancelled';
+            this.analytics?.trackMidgame(shown);
+            return shown;
+        }
         const now = opts?.nowMs ?? Date.now();
         if (!this.pacesAdsItself() && this.lastMidgameAt > 0 && now - this.lastMidgameAt < this.midgameCooldownMs) {
             this.analytics?.trackMidgame(false);
@@ -421,6 +491,57 @@ export class PortalBridge {
             this.analytics?.trackMidgame(shown);
         }
         return shown;
+    }
+    async requestY8Ad(type, name) {
+        if (!this.y8AdsEnabled || !this.y8Sdk?.showAd)
+            return { rewarded: false, reason: 'unavailable' };
+        this.adInProgress = true;
+        const wasPlaying = this.gameplayActive;
+        let active = true;
+        let paused = false;
+        let viewed = false;
+        const resume = () => {
+            if (!paused)
+                return;
+            paused = false;
+            this.hooks?.onAdPause(false);
+            if (wasPlaying)
+                this.setGameplayActive(true);
+        };
+        try {
+            return await withTimeout(new Promise((resolve) => {
+                void Promise.resolve().then(() => this.y8Sdk.showAd({
+                    type, name,
+                    beforeAd: () => {
+                        if (!active)
+                            return;
+                        paused = true;
+                        if (wasPlaying)
+                            this.setGameplayActive(false);
+                        this.hooks?.onAdPause(true);
+                    },
+                    afterAd: resume,
+                    beforeReward: (show) => { if (active)
+                        show(); },
+                    adViewed: () => { if (active)
+                        viewed = true; },
+                    adBreakDone: ({ breakStatus }) => resolve({
+                        rewarded: type === 'reward' && viewed && breakStatus === 'viewed',
+                        reason: breakStatus === 'viewed' ? 'completed' :
+                            breakStatus === 'dismissed' ? 'cancelled' :
+                                breakStatus === 'noAdPreloaded' || breakStatus === 'frequencyCapped' ? 'unavailable' : 'error',
+                    }),
+                })).catch((error) => {
+                    this.analytics?.trackError('runtime', `Y8 ad failed: ${String(error)}`, 'portal');
+                    resolve({ rewarded: false, reason: 'error' });
+                });
+            }), { rewarded: false, reason: 'error' }, this.adTimeoutMs);
+        }
+        finally {
+            active = false;
+            resume();
+            this.adInProgress = false;
+        }
     }
     async purchaseIap(productId) {
         if (!this.supportsIap())

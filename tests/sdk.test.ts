@@ -231,9 +231,10 @@ test('web-game-pack CLI: packs 4 compliant portal ZIPs & respects Poki/Playhop i
       'GA_GAME_KEY=test_ga_key\nGA_SECRET_KEY=test_ga_secret\nYM_PLAYHOP_COUNTER_ID=11223344\n',
     );
 
-    // No `portals` list: only the default portals, without Playhop.
+    writeFileSync(path.join(tmp, 'portal.config.json'), JSON.stringify({ y8: { appId: 'test-app' } }));
+    // No `portals` list: current launch channels only.
     const defaults = packPortals(tmp);
-    assert.deepEqual(defaults.map((r) => r.id), ['crazygames', 'poki', 'itch']);
+    assert.deepEqual(defaults.map((r) => r.id), ['crazygames', 'itch', 'y8', 'gamejolt']);
     rmSync(path.join(tmp, 'dist-portals'), { recursive: true, force: true });
 
     writeFileSync(path.join(tmp, 'portal.config.json'), JSON.stringify({ portals: ['playhop', 'crazygames', 'poki', 'itch'] }));

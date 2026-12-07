@@ -44,6 +44,8 @@ export function resolveAnalyticsBackend(
 ): AnalyticsBackend {
   if (!cfg || cfg.disabled) return 'none';
   if (opts?.isE2e && !opts?.forceTestAnalytics) return 'none';
+  // Y8 builds are reach-only: no third-party telemetry or outbound links.
+  if (target === 'y8' || provider === 'y8') return 'none';
 
   const pokiZero = opts?.pokiZeroExternal ?? true;
   if (pokiZero && (target === 'poki' || provider === 'poki')) {
@@ -170,6 +172,15 @@ export interface AnalyticsOptions {
   gamePrefix: string;
   /** Enforce Poki's strict zero external network request policy (default: true). */
   pokiZeroExternal?: boolean;
+  /** Optional production host allow-list. A "*.example.com" entry matches subdomains, not the apex. */
+  allowedHosts?: readonly string[];
+}
+
+export interface AnalyticsInitParams {
+  target: PortalTarget;
+  provider: PortalProvider;
+  buildVersion: string;
+  lang: KitLang;
 }
 
 export class PlatformAnalytics {
@@ -194,10 +205,16 @@ export class PlatformAnalytics {
   private recentErrors: string[] = [];
   private lifecycleBound = false;
   private globalErrorsBound = false;
+  private enabled: boolean;
+  private readonly allowedHosts?: readonly string[];
+  private lastInitParams?: AnalyticsInitParams;
+  private gaAbort: AbortController | null = null;
 
   constructor(opts: AnalyticsOptions) {
     this.prefix = sanitizeGaPart(opts.gamePrefix, 12);
     this.pokiZeroExternal = opts.pokiZeroExternal ?? true;
+    this.allowedHosts = opts.allowedHosts;
+    this.enabled = safeReadLocal(`${this.prefix}_analytics_disabled`) !== '1';
   }
 
   getBackend(): AnalyticsBackend {
@@ -208,12 +225,29 @@ export class PlatformAnalytics {
     return this.recentErrors;
   }
 
-  init(params: {
-    target: PortalTarget;
-    provider: PortalProvider;
-    buildVersion: string;
-    lang: KitLang;
-  }): AnalyticsBackend {
+  isEnabled(): boolean {
+    return this.enabled;
+  }
+
+  /** Persists the player's choice; disabling drops queued events and aborts in-flight requests. */
+  setEnabled(enabled: boolean): void {
+    safeWriteLocal(`${this.prefix}_analytics_disabled`, enabled ? '0' : '1');
+    if (this.enabled === enabled) return;
+    this.enabled = enabled;
+    this.gaAbort?.abort();
+    this.gaEnabled = false;
+    this.backend = 'none';
+    this.queue = [];
+    this.initialized = false;
+    if (this.flushTimer !== null) {
+      window.clearInterval(this.flushTimer);
+      this.flushTimer = null;
+    }
+    if (enabled && this.lastInitParams) this.init(this.lastInitParams);
+  }
+
+  init(params: AnalyticsInitParams): AnalyticsBackend {
+    this.lastInitParams = params;
     if (typeof window === 'undefined') {
       this.backend = 'none';
       return this.backend;
@@ -221,7 +255,12 @@ export class PlatformAnalytics {
     const qs = new URLSearchParams(window.location.search);
     const cfg = window.__ANALYTICS_CONFIG__ ?? null;
     this.cfg = cfg;
-    this.backend = resolveAnalyticsBackend(params.target, params.provider, cfg, {
+    const hostAllowed = !this.allowedHosts || this.allowedHosts.some((host) =>
+      host.startsWith('*.')
+        ? window.location.hostname.endsWith(host.slice(1)) && window.location.hostname !== host.slice(2)
+        : window.location.hostname === host,
+    );
+    this.backend = !this.enabled || !hostAllowed ? 'none' : resolveAnalyticsBackend(params.target, params.provider, cfg, {
       isE2e: qs.has('e2e'),
       forceTestAnalytics: qs.has('testAnalytics'),
       pokiZeroExternal: this.pokiZeroExternal,
@@ -276,15 +315,17 @@ export class PlatformAnalytics {
     this.sessionId = generateUuidV4();
     this.sessionStartMs = Date.now();
     this.sessionEnded = false;
+    this.gaAbort = new AbortController();
 
     this.enqueueGa({ category: 'user' });
     this.gaInitPromise = this.performGaInit();
 
-    if (typeof window !== 'undefined' && !this.lifecycleBound) {
-      this.lifecycleBound = true;
+    if (typeof window !== 'undefined') {
       this.flushTimer = window.setInterval(() => {
         void this.flush(false);
       }, GA_FLUSH_INTERVAL_MS);
+      if (this.lifecycleBound) return;
+      this.lifecycleBound = true;
       document.addEventListener('visibilitychange', () => {
         if (document.visibilityState === 'hidden') void this.flush(true);
       });
@@ -297,6 +338,7 @@ export class PlatformAnalytics {
   private async performGaInit(): Promise<void> {
     /* node:coverage ignore next */ // unreachable: only called right after init() chose GameAnalytics from this config
     if (this.backend !== 'gameanalytics' || !this.cfg?.gaGameKey || !this.cfg?.gaSecretKey) return;
+    const signal = this.gaAbort!.signal;
     try {
       const payload = JSON.stringify({
         platform: 'webgl',
@@ -304,11 +346,14 @@ export class PlatformAnalytics {
         sdk_version: 'rest api v2',
       });
       const auth = await signGameAnalyticsBody(payload, this.cfg.gaSecretKey);
+      if (signal.aborted) return;
       const resp = await fetch(this.getGaEndpoint('init'), {
         method: 'POST',
         headers: { Authorization: auth, 'Content-Type': 'application/json' },
         body: payload,
+        signal,
       });
+      if (signal.aborted) return;
       if (!resp.ok) {
         this.gaEnabled = false;
         return;
@@ -326,7 +371,7 @@ export class PlatformAnalytics {
       }
       if (this.gaEnabled && this.queue.length > 0) void this.flush(false);
     } catch {
-      this.gaEnabled = false;
+      if (!signal.aborted) this.gaEnabled = false;
     }
   }
 
@@ -366,15 +411,18 @@ export class PlatformAnalytics {
     }
     if (!this.gaEnabled || this.queue.length === 0) return;
 
+    const signal = this.gaAbort!.signal;
     const batch = this.queue.splice(0, 25);
     try {
       const rawBody = JSON.stringify(batch);
       const auth = await signGameAnalyticsBody(rawBody, this.cfg.gaSecretKey);
+      if (signal.aborted) return;
       await fetch(this.getGaEndpoint('events'), {
         method: 'POST',
         headers: { Authorization: auth, 'Content-Type': 'application/json' },
         body: rawBody,
         keepalive: endSession,
+        signal,
       });
     } catch {
       // ignore offline/adblock

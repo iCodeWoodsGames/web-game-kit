@@ -125,10 +125,10 @@ export function getFeedbackStrings(lang: string): FeedbackStrings {
   return FEEDBACK_STRINGS[lang as KitLang] ?? FEEDBACK_STRINGS.en;
 }
 
-/** Strictly disables outbound links on ad portals (Poki / CrazyGames / Playhop). */
+/** Strictly disables outbound links on Y8 and ad portals. */
 export function supportsExternalLinks(target: PortalTarget, provider: PortalProvider): boolean {
   if (provider !== 'standalone') return false;
-  return target === 'itch' || target === 'dev';
+  return target === 'itch' || target === 'dev' || target === 'gamejolt';
 }
 
 export function detectBrowserOs(

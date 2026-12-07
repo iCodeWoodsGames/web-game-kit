@@ -1,20 +1,22 @@
 #!/usr/bin/env node
 /**
- * Unified 4-portal commercial ZIP packer (`web-game-pack`).
+ * Multi-portal commercial ZIP packer (`web-game-pack`).
  * Reads `package.json`, optional `portal.config.json`, and optional gitignored `.env.analytics.local`
  * from the game directory (default: process.cwd(), or `--root <dir>`).
  */
 
 import { execFileSync } from 'node:child_process';
-import { cpSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const SDK_TAGS = {
   itch: '',
-  crazygames: '    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js"></script>',
-  poki: '    <script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js"></script>',
-  playhop: '    <script src="/sdk.js"></script>',
+  gamejolt: '',
+  y8: '    <script src="https://cdn.y8.com/minimal-sdk/2-0/y8.min.js" async></script>',
+  crazygames: '    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js" async></script>',
+  poki: '    <script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js" async></script>',
+  playhop: '    <script src="/sdk.js" async></script>',
 };
 
 function parseArgs(argv) {
@@ -57,6 +59,8 @@ function loadAnalyticsEnv(root, pokiZeroExternal) {
   return {
     itch: gaFor('ITCH'),
     crazygames: gaFor('CRAZYGAMES'),
+    gamejolt: gaFor('GAMEJOLT'),
+    y8: null,
     poki: pokiZeroExternal ? null : gaFor('POKI'),
     playhop: ymId > 0 ? { ymCounterId: ymId } : null,
   };
@@ -70,6 +74,38 @@ function buildYandexMetricaTag(counterId) {
     `(window,document,"script","https://mc.yandex.ru/metrika/tag.js","ym");` +
     `ym(${counterId},"init",{clickmap:false,trackLinks:false,accurateTrackBounce:true,webvisor:false});</script>`
   );
+}
+
+export function checkPortalLimits(portal, { fileCount, totalBytes, initialBytes }, mobile = false) {
+  if (portal !== 'crazygames') return;
+  if (fileCount > 1500) throw new Error('CrazyGames allows at most 1,500 files');
+  if (totalBytes > 250_000_000) throw new Error('CrazyGames total download exceeds 250 MB');
+  const initialLimit = mobile ? 20 : 50;
+  if (initialBytes > initialLimit * 1_000_000) {
+    throw new Error(`CrazyGames initial download exceeds ${initialLimit} MB`);
+  }
+}
+
+function inspectFiles(dir, prefix = '') {
+  return readdirSync(dir, { withFileTypes: true }).flatMap((entry) => {
+    const name = path.posix.join(prefix, entry.name);
+    if (entry.isSymbolicLink()) throw new Error(`Portal builds must not contain symlinks: ${name}`);
+    return entry.isDirectory() ? inspectFiles(path.join(dir, entry.name), name) : [name];
+  });
+}
+
+export function auditExternalRequests(text, portal) {
+  if (portal !== 'poki' && portal !== 'y8') return;
+  const allowed = portal === 'poki'
+    ? new Set(['https://game-cdn.poki.com/scripts/v2/poki-sdk.js'])
+    : new Set(['https://cdn.y8.com/minimal-sdk/2-0/y8.min.js']);
+  const normalized = text.replace(/\\\//g, '/');
+  const urls = normalized.match(/(?:https?:)?\/\/[A-Za-z0-9][^\s"'`<>\\){}]*/g) ?? [];
+  for (const url of urls) {
+    // SVG's XML namespace identifies markup; it is not a request.
+    if (url === 'http://www.w3.org/2000/svg' || allowed.has(url)) continue;
+    throw new Error(`${portal} external-request audit rejected ${url}`);
+  }
 }
 
 export function packPortals(root = process.cwd()) {
@@ -87,15 +123,23 @@ export function packPortals(root = process.cwd()) {
   const pokiZeroExternal = cfg.pokiZeroExternal !== false;
   const portalIds = Array.isArray(cfg.portals) && cfg.portals.length > 0
     ? cfg.portals
-    : ['crazygames', 'poki', 'itch']; // Playhop is packed only when listed explicitly
-
+    : ['crazygames', 'itch', 'y8', 'gamejolt'];
+  for (const id of portalIds) {
+    if (!Object.hasOwn(SDK_TAGS, id)) throw new Error(`Unsupported portal id: ${id}`);
+  }
   const indexPath = path.join(distDir, 'index.html');
   if (!existsSync(indexPath)) {
     throw new Error(`${indexPath} missing — run your build step before web-game-pack`);
   }
   const baseHtml = readFileSync(indexPath, 'utf8');
+  if (!/<head(?:\s[^>]*)?>/i.test(baseHtml) || !/<\/head>/i.test(baseHtml)) {
+    throw new Error('dist/index.html must have a <head> and closing </head>');
+  }
   if (!baseHtml.includes('./assets/') && cfg.requireRelativeAssets !== false) {
     throw new Error('Expected relative ./assets/ paths in dist/index.html (set base: "./" in Vite)');
+  }
+  if (portalIds.includes('y8') && (typeof cfg.y8?.appId !== 'string' || !cfg.y8.appId.trim())) {
+    throw new Error('Y8 requires y8.appId in portal.config.json (SDK Initialization page)');
   }
 
   const analyticsCfg = loadAnalyticsEnv(root, pokiZeroExternal);
@@ -104,28 +148,57 @@ export function packPortals(root = process.cwd()) {
 
   const results = [];
   for (const id of portalIds) {
-    if (!(id in SDK_TAGS)) throw new Error(`Unsupported portal id: ${id}`);
     const stageDir = path.join(outDir, `.stage-${id}`);
     const zipPath = path.join(outDir, `${slug}-v${version}-${id}.zip`);
     rmSync(stageDir, { recursive: true, force: true });
     rmSync(zipPath, { force: true });
     cpSync(distDir, stageDir, { recursive: true });
 
-    const tags = [`    <script>window.__PORTAL_TARGET__="${id}";window.__APP_VERSION__="${version}";</script>`];
+    const jsJson = (value) => JSON.stringify(value).replace(/</g, '\\u003c');
+    const tags = [`    <script>window.__PORTAL_TARGET__=${jsJson(id)};window.__APP_VERSION__=${jsJson(version)};</script>`];
+    if (id === 'y8') {
+      tags.push(`    <script>window.__Y8_CONFIG__=${jsJson({ appId: cfg.y8.appId, gameId: cfg.y8.gameId })};</script>`);
+    }
     const analytics = analyticsCfg[id];
     if (analytics) {
-      tags.push(`    <script>window.__ANALYTICS_CONFIG__=${JSON.stringify(analytics)};</script>`);
+      tags.push(`    <script>window.__ANALYTICS_CONFIG__=${jsJson(analytics)};</script>`);
       if (id === 'playhop' && analytics.ymCounterId) {
         tags.push(buildYandexMetricaTag(analytics.ymCounterId));
       }
     }
     if (SDK_TAGS[id]) tags.push(SDK_TAGS[id]);
 
-    const html = baseHtml.replace('</title>', `</title>\n${tags.join('\n')}`);
-    writeFileSync(path.join(stageDir, 'index.html'), html, 'utf8');
-
-    execFileSync('zip', ['-r', '-q', zipPath, '.'], { cwd: stageDir });
-    rmSync(stageDir, { recursive: true, force: true });
+    // Keep an existing CSP meta active, but annotate before the game's first script runs.
+    const html = baseHtml.replace(/(<head(?:\s[^>]*)?>)([\s\S]*?)(<\/head>)/i, (_match, head, content, end) => {
+      const firstScript = content.search(/<script\b/i);
+      const position = firstScript < 0 ? content.length : firstScript;
+      return `${head}${content.slice(0, position)}\n${tags.join('\n')}\n${content.slice(position)}${end}`;
+    });
+    try {
+      writeFileSync(path.join(stageDir, 'index.html'), html, 'utf8');
+      const files = inspectFiles(stageDir);
+      if (cfg.initialFiles !== undefined &&
+          (!Array.isArray(cfg.initialFiles) || cfg.initialFiles.length === 0 ||
+           cfg.initialFiles.some((file) => !files.includes(file)) ||
+           !cfg.initialFiles.includes('index.html'))) {
+        throw new Error('initialFiles must list existing build files including index.html');
+      }
+      let totalBytes = 0;
+      let initialBytes = 0;
+      for (const file of files) {
+        const absolute = path.join(stageDir, file);
+        const size = statSync(absolute).size;
+        totalBytes += size;
+        if (!cfg.initialFiles || cfg.initialFiles.includes(file)) initialBytes += size;
+        if (/\.(?:html?|[cm]?js|css|json|svg)$/i.test(file) && (id !== 'poki' || pokiZeroExternal)) {
+          auditExternalRequests(readFileSync(absolute, 'utf8'), id);
+        }
+      }
+      checkPortalLimits(id, { fileCount: files.length, totalBytes, initialBytes }, cfg.crazygamesMobile === true);
+      execFileSync('zip', ['-r', '-q', zipPath, '.'], { cwd: stageDir });
+    } finally {
+      rmSync(stageDir, { recursive: true, force: true });
+    }
     const sizeBytes = statSync(zipPath).size;
     const kb = (sizeBytes / 1024).toFixed(1);
     const analyticsLabel = analytics

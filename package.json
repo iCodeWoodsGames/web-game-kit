@@ -1,7 +1,7 @@
 {
   "name": "@icodewoods/web-game-kit",
-  "version": "1.1.1",
-  "description": "Zero-dependency commercial web-game SDK: 4-portal bridge (Poki / CrazyGames / Playhop / itch.io), zero-PII analytics & error capture, 5-language portal-compliant feedback, and multi-portal ZIP packer.",
+  "version": "1.2.0",
+  "description": "Zero-dependency web-game SDK for CrazyGames, itch.io, Y8 and Game Jolt: portal bridge, privacy-safe analytics, feedback, ZIP packaging and mobile stress tools.",
   "license": "MIT",
   "type": "module",
   "main": "./dist/index.js",
@@ -22,10 +22,12 @@
     "./feedback": {
       "types": "./dist/feedback.d.ts",
       "import": "./dist/feedback.js"
-    }
+    },
+    "./mobile-stress": "./bin/mobile-stress.mjs"
   },
   "bin": {
-    "web-game-pack": "./bin/pack-portals.mjs"
+    "web-game-pack": "./bin/pack-portals.mjs",
+    "web-game-stress": "./bin/mobile-stress.mjs"
   },
   "files": [
     "dist",

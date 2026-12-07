@@ -7,8 +7,16 @@ import {
   buildMailtoUrl,
   copyTextToClipboard,
   detectBrowserOs,
+  supportsExternalLinks,
 } from '../src/feedback.ts';
 import { stubGlobals } from './helpers.ts';
+
+test('Y8 feedback stays copy-only; Game Jolt feedback can link out', () => {
+  for (const provider of ['standalone', 'y8'] as const) {
+    assert.equal(supportsExternalLinks('y8', provider), false);
+  }
+  assert.equal(supportsExternalLinks('gamejolt', 'standalone'), true);
+});
 
 const UA = {
   edgeWindows:

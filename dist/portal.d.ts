@@ -1,6 +1,6 @@
 import type { PlatformAnalytics } from './analytics.js';
-export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'standalone';
-export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'itch' | 'dev';
+export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'standalone';
+export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamejolt' | 'itch' | 'dev';
 export type KitLang = 'en' | 'zh' | 'ru' | 'es' | 'pt';
 export interface RewardedAdResult {
     rewarded: boolean;
@@ -92,6 +92,30 @@ interface PokiSDK {
     commercialBreak?: (onStart?: () => void) => Promise<void>;
     rewardedBreak?: (onStart?: () => void) => Promise<boolean>;
 }
+export interface Y8Config {
+    appId: string;
+    /** Omit for an ad-free Y8 build. Obtain both IDs from Y8's SDK Initialization page. */
+    gameId?: string;
+}
+interface Y8SDK {
+    init: (app: {
+        appId: string;
+        autoLogin: false;
+    }, ads?: {
+        gameId: string;
+    }) => void | Promise<void>;
+    showAd?: (opts: {
+        type: 'next' | 'reward';
+        name: string;
+        beforeAd: () => void;
+        afterAd: () => void;
+        beforeReward: (show: () => void) => void;
+        adViewed: () => void;
+        adBreakDone: (info: {
+            breakStatus: string;
+        }) => void;
+    }) => Promise<unknown>;
+}
 declare global {
     interface Window {
         __PORTAL_TARGET__?: PortalTarget;
@@ -103,6 +127,11 @@ declare global {
             init?: () => Promise<YandexGamesSDK>;
         };
         PokiSDK?: PokiSDK;
+        y8?: {
+            sdk: () => Y8SDK;
+            emitReadyEvent: () => void;
+        };
+        __Y8_CONFIG__?: Y8Config;
     }
 }
 export declare function detectLangFromCode(raw: string | null | undefined): KitLang;
@@ -142,6 +171,8 @@ export interface PortalBridgeOptions<TIap extends string = string> {
     adTimeoutMs?: number;
     /** Optional analytics instance to auto-track ad & midgame funnel events. */
     analytics?: PlatformAnalytics;
+    /** Overrides the Y8 config injected by web-game-pack. Automatic account login is always disabled. */
+    y8?: Y8Config;
 }
 export declare class PortalBridge<TIap extends string = string> {
     provider: PortalProvider;
@@ -157,6 +188,8 @@ export declare class PortalBridge<TIap extends string = string> {
     private yaPlayer;
     private yaPayments;
     private pokiSdk;
+    private y8Sdk;
+    private y8AdsEnabled;
     private hooks;
     private readonly midgameCooldownMs;
     private readonly cloudSaveKey;
@@ -167,6 +200,7 @@ export declare class PortalBridge<TIap extends string = string> {
     private readonly initTimeoutMs;
     private readonly adTimeoutMs;
     private readonly analytics?;
+    private readonly y8Config?;
     constructor(opts?: PortalBridgeOptions<TIap>);
     setHooks(hooks: PortalHooks<TIap>): void;
     /** Defaults unannotated production builds to `defaultTarget` (`'itch'`). */
@@ -180,7 +214,7 @@ export declare class PortalBridge<TIap extends string = string> {
     isAdBlocked(): boolean;
     /** Native IAP is strictly limited to Playhop / explicit dev preview. */
     supportsIap(): boolean;
-    /** Strictly disables outbound links on ad portals (Poki / CrazyGames / Playhop). */
+    /** Game Jolt and itch allow outbound links; Y8 and ad portals do not. */
     supportsExternalLinks(): boolean;
     init(): Promise<KitLang | null>;
     signalReady(): void;
@@ -194,6 +228,7 @@ export declare class PortalBridge<TIap extends string = string> {
         noAds?: boolean;
         nowMs?: number;
     }): Promise<boolean>;
+    private requestY8Ad;
     purchaseIap(productId: TIap): Promise<boolean>;
     saveCloud(rawJson: string, immediate?: boolean): void;
     submitLeaderboardScore(score: number): void;

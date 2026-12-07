@@ -64,6 +64,14 @@ export interface AnalyticsOptions {
     gamePrefix: string;
     /** Enforce Poki's strict zero external network request policy (default: true). */
     pokiZeroExternal?: boolean;
+    /** Optional production host allow-list. A "*.example.com" entry matches subdomains, not the apex. */
+    allowedHosts?: readonly string[];
+}
+export interface AnalyticsInitParams {
+    target: PortalTarget;
+    provider: PortalProvider;
+    buildVersion: string;
+    lang: KitLang;
 }
 export declare class PlatformAnalytics {
     private readonly prefix;
@@ -87,15 +95,17 @@ export declare class PlatformAnalytics {
     private recentErrors;
     private lifecycleBound;
     private globalErrorsBound;
+    private enabled;
+    private readonly allowedHosts?;
+    private lastInitParams?;
+    private gaAbort;
     constructor(opts: AnalyticsOptions);
     getBackend(): AnalyticsBackend;
     getRecentErrors(): readonly string[];
-    init(params: {
-        target: PortalTarget;
-        provider: PortalProvider;
-        buildVersion: string;
-        lang: KitLang;
-    }): AnalyticsBackend;
+    isEnabled(): boolean;
+    /** Persists the player's choice; disabling drops queued events and aborts in-flight requests. */
+    setEnabled(enabled: boolean): void;
+    init(params: AnalyticsInitParams): AnalyticsBackend;
     /** Idempotently attaches global window `error` & `unhandledrejection` handlers. */
     bindGlobalErrorHandlers(getPhase?: () => string): void;
     private getGaEndpoint;

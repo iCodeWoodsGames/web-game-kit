@@ -14,6 +14,9 @@ export function resolveAnalyticsBackend(target, provider, cfg, opts) {
         return 'none';
     if (opts?.isE2e && !opts?.forceTestAnalytics)
         return 'none';
+    // Y8 builds are reach-only: no third-party telemetry or outbound links.
+    if (target === 'y8' || provider === 'y8')
+        return 'none';
     const pokiZero = opts?.pokiZeroExternal ?? true;
     if (pokiZero && (target === 'poki' || provider === 'poki')) {
         return 'none';
@@ -135,9 +138,15 @@ export class PlatformAnalytics {
     recentErrors = [];
     lifecycleBound = false;
     globalErrorsBound = false;
+    enabled;
+    allowedHosts;
+    lastInitParams;
+    gaAbort = null;
     constructor(opts) {
         this.prefix = sanitizeGaPart(opts.gamePrefix, 12);
         this.pokiZeroExternal = opts.pokiZeroExternal ?? true;
+        this.allowedHosts = opts.allowedHosts;
+        this.enabled = safeReadLocal(`${this.prefix}_analytics_disabled`) !== '1';
     }
     getBackend() {
         return this.backend;
@@ -145,7 +154,29 @@ export class PlatformAnalytics {
     getRecentErrors() {
         return this.recentErrors;
     }
+    isEnabled() {
+        return this.enabled;
+    }
+    /** Persists the player's choice; disabling drops queued events and aborts in-flight requests. */
+    setEnabled(enabled) {
+        safeWriteLocal(`${this.prefix}_analytics_disabled`, enabled ? '0' : '1');
+        if (this.enabled === enabled)
+            return;
+        this.enabled = enabled;
+        this.gaAbort?.abort();
+        this.gaEnabled = false;
+        this.backend = 'none';
+        this.queue = [];
+        this.initialized = false;
+        if (this.flushTimer !== null) {
+            window.clearInterval(this.flushTimer);
+            this.flushTimer = null;
+        }
+        if (enabled && this.lastInitParams)
+            this.init(this.lastInitParams);
+    }
     init(params) {
+        this.lastInitParams = params;
         if (typeof window === 'undefined') {
             this.backend = 'none';
             return this.backend;
@@ -153,7 +184,10 @@ export class PlatformAnalytics {
         const qs = new URLSearchParams(window.location.search);
         const cfg = window.__ANALYTICS_CONFIG__ ?? null;
         this.cfg = cfg;
-        this.backend = resolveAnalyticsBackend(params.target, params.provider, cfg, {
+        const hostAllowed = !this.allowedHosts || this.allowedHosts.some((host) => host.startsWith('*.')
+            ? window.location.hostname.endsWith(host.slice(1)) && window.location.hostname !== host.slice(2)
+            : window.location.hostname === host);
+        this.backend = !this.enabled || !hostAllowed ? 'none' : resolveAnalyticsBackend(params.target, params.provider, cfg, {
             isE2e: qs.has('e2e'),
             forceTestAnalytics: qs.has('testAnalytics'),
             pokiZeroExternal: this.pokiZeroExternal,
@@ -205,13 +239,16 @@ export class PlatformAnalytics {
         this.sessionId = generateUuidV4();
         this.sessionStartMs = Date.now();
         this.sessionEnded = false;
+        this.gaAbort = new AbortController();
         this.enqueueGa({ category: 'user' });
         this.gaInitPromise = this.performGaInit();
-        if (typeof window !== 'undefined' && !this.lifecycleBound) {
-            this.lifecycleBound = true;
+        if (typeof window !== 'undefined') {
             this.flushTimer = window.setInterval(() => {
                 void this.flush(false);
             }, GA_FLUSH_INTERVAL_MS);
+            if (this.lifecycleBound)
+                return;
+            this.lifecycleBound = true;
             document.addEventListener('visibilitychange', () => {
                 if (document.visibilityState === 'hidden')
                     void this.flush(true);
@@ -225,6 +262,7 @@ export class PlatformAnalytics {
         /* node:coverage ignore next */ // unreachable: only called right after init() chose GameAnalytics from this config
         if (this.backend !== 'gameanalytics' || !this.cfg?.gaGameKey || !this.cfg?.gaSecretKey)
             return;
+        const signal = this.gaAbort.signal;
         try {
             const payload = JSON.stringify({
                 platform: 'webgl',
@@ -232,11 +270,16 @@ export class PlatformAnalytics {
                 sdk_version: 'rest api v2',
             });
             const auth = await signGameAnalyticsBody(payload, this.cfg.gaSecretKey);
+            if (signal.aborted)
+                return;
             const resp = await fetch(this.getGaEndpoint('init'), {
                 method: 'POST',
                 headers: { Authorization: auth, 'Content-Type': 'application/json' },
                 body: payload,
+                signal,
             });
+            if (signal.aborted)
+                return;
             if (!resp.ok) {
                 this.gaEnabled = false;
                 return;
@@ -257,7 +300,8 @@ export class PlatformAnalytics {
                 void this.flush(false);
         }
         catch {
-            this.gaEnabled = false;
+            if (!signal.aborted)
+                this.gaEnabled = false;
         }
     }
     enqueueGa(specific) {
@@ -300,15 +344,19 @@ export class PlatformAnalytics {
         }
         if (!this.gaEnabled || this.queue.length === 0)
             return;
+        const signal = this.gaAbort.signal;
         const batch = this.queue.splice(0, 25);
         try {
             const rawBody = JSON.stringify(batch);
             const auth = await signGameAnalyticsBody(rawBody, this.cfg.gaSecretKey);
+            if (signal.aborted)
+                return;
             await fetch(this.getGaEndpoint('events'), {
                 method: 'POST',
                 headers: { Authorization: auth, 'Content-Type': 'application/json' },
                 body: rawBody,
                 keepalive: endSession,
+                signal,
             });
         }
         catch {
