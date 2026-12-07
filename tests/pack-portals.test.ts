@@ -101,18 +101,6 @@ test('Y8 is async, has public app/optional ad IDs and no telemetry; Game Jolt is
     env: 'GA_GAME_KEY=shared\nGA_SECRET_KEY=secret\nGA_GAMEJOLT_GAME_KEY=gj-key',
   });
 
-  test('packing preserves CSP before injected scripts and supports a head without game scripts', (t) => {
-    withoutAnalyticsEnv(t);
-    captureLabels(t);
-    for (const script of ['', '<script src="./assets/app.js"></script>']) {
-      const html = `<html><head><meta http-equiv="Content-Security-Policy" content="script-src 'self'"><title>x</title>${script}</head><body>./assets/</body></html>`;
-      const [result] = packPortals(game(t, { html, config: { portals: ['y8'] } }));
-      const packed = readZipHtml(result.zipPath);
-      assert.ok(packed.indexOf('Content-Security-Policy') < packed.indexOf('__PORTAL_TARGET__'));
-      assert.ok(packed.indexOf('__PORTAL_TARGET__') < packed.indexOf('y8.min.js'));
-      if (script) assert.ok(packed.indexOf('y8.min.js') < packed.indexOf(script));
-    }
-  });
   const [y8, gj] = packPortals(root);
   const y8Html = readZipHtml(y8.zipPath);
   assert.match(y8Html, /y8\.min\.js" async/);
@@ -123,6 +111,19 @@ test('Y8 is async, has public app/optional ad IDs and no telemetry; Game Jolt is
   assert.deepEqual(gj.analytics, { gaGameKey: 'gj-key', gaSecretKey: 'secret', gaSandbox: false });
   assert.match(readZipHtml(gj.zipPath), /__PORTAL_TARGET__="gamejolt"/);
   assert.ok(!readZipHtml(gj.zipPath).includes('y8.min.js'));
+});
+
+test('packing preserves CSP before injected scripts and supports a head without game scripts', (t) => {
+  withoutAnalyticsEnv(t);
+  captureLabels(t);
+  for (const script of ['', '<script src="./assets/app.js"></script>']) {
+    const html = `<html><head><meta http-equiv="Content-Security-Policy" content="script-src 'self'"><title>x</title>${script}</head><body>./assets/</body></html>`;
+    const [result] = packPortals(game(t, { html, config: { portals: ['y8'] } }));
+    const packed = readZipHtml(result.zipPath);
+    assert.ok(packed.indexOf('Content-Security-Policy') < packed.indexOf('__PORTAL_TARGET__'));
+    assert.ok(packed.indexOf('__PORTAL_TARGET__') < packed.indexOf('y8.min.js'));
+    if (script) assert.ok(packed.indexOf('y8.min.js') < packed.indexOf(script));
+  }
 });
 
 test('pack audits restrictive builds and removes staging files on rejection', (t) => {
