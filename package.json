@@ -1,6 +1,6 @@
 {
   "name": "@icodewoods/web-game-kit",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "Zero-dependency web-game SDK for CrazyGames, itch.io, Y8 and Game Jolt: portal bridge, privacy-safe analytics, feedback, ZIP packaging and mobile stress tools.",
   "license": "MIT",
   "type": "module",

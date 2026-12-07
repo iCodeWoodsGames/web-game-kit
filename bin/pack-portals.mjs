@@ -94,6 +94,15 @@ function inspectFiles(dir, prefix = '') {
   });
 }
 
+const W3C_NAMESPACES = new Set([
+  'http://www.w3.org/2000/svg',
+  'http://www.w3.org/1999/xlink',
+  'http://www.w3.org/1999/xhtml',
+  'http://www.w3.org/1998/Math/MathML',
+  'http://www.w3.org/XML/1998/namespace',
+  'http://www.w3.org/2000/xmlns/',
+]);
+
 export function auditExternalRequests(text, portal) {
   if (portal !== 'poki' && portal !== 'y8') return;
   const allowed = portal === 'poki'
@@ -102,8 +111,8 @@ export function auditExternalRequests(text, portal) {
   const normalized = text.replace(/\\\//g, '/');
   const urls = normalized.match(/(?:https?:)?\/\/[A-Za-z0-9][^\s"'`<>\\){}]*/g) ?? [];
   for (const url of urls) {
-    // SVG's XML namespace identifies markup; it is not a request.
-    if (url === 'http://www.w3.org/2000/svg' || allowed.has(url)) continue;
+    // W3C namespace URIs identify markup (React DOM, SVG and MathML builders carry them); they are not requests.
+    if (W3C_NAMESPACES.has(url) || allowed.has(url)) continue;
     throw new Error(`${portal} external-request audit rejected ${url}`);
   }
 }

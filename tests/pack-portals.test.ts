@@ -161,6 +161,13 @@ test('external-request allow-list is portal-specific and catches escaped and pro
   auditExternalRequests('fetch("https://any.example/path")', 'itch');
   for (const portal of ['y8', 'poki']) {
     auditExternalRequests('const local="./assets/main.js"; <svg xmlns="http://www.w3.org/2000/svg">', portal);
+    // React DOM's namespace constants: identifiers, not requests.
+    auditExternalRequests(
+      '"http://www.w3.org/1999/xlink","http://www.w3.org/1999/xhtml","http://www.w3.org/1998/Math/MathML",' +
+        '"http://www.w3.org/XML/1998/namespace","http://www.w3.org/2000/xmlns/"',
+      portal,
+    );
+    assert.throws(() => auditExternalRequests('fetch("http://www.w3.org/TR/")', portal), /rejected/);
     assert.throws(() => auditExternalRequests('fetch("//bad.example/x")', portal), /rejected/);
     assert.throws(() => auditExternalRequests('fetch("https:\\/\\/bad.example/x")', portal), /rejected/);
     assert.throws(() => auditExternalRequests('src="https://cdn.y8.com/other.js"', portal), /rejected/);
