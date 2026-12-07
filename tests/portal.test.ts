@@ -205,6 +205,72 @@ test('Y8 missing configuration, init failures and load/init timeouts stay playab
   assert.equal((await bridgeOn(t, brokenFactory.win)).sdkReady, false);
 });
 
+test('a slow Y8 SDK holds init() only until sdkLoadTimeoutMs, then attaches late exactly once', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const errors: string[] = [];
+  const analytics = { trackError: (_type: string, message: string) => errors.push(message) } as unknown as PlatformAnalytics;
+  const calls: unknown[] = [];
+  const page = y8Page({ init: (...args: unknown[]) => calls.push(args), showAd: async () => {} });
+  const global = page.win.y8;
+  delete page.win.y8;
+  stubGlobals(t, { window: page.win });
+  const bridge = createPortalBridge({ initTimeoutMs: 60_000, analytics });
+  const late: string[] = [];
+  bridge.setHooks({ onAdPause() {}, onLateSdkReady: (provider) => late.push(provider) });
+  let resolved = false;
+  const pending = bridge.init().then(() => { resolved = true; });
+  t.mock.timers.tick(4_999);
+  await settle();
+  assert.equal(resolved, false);
+  t.mock.timers.tick(1);
+  await pending;
+  assert.deepEqual([bridge.provider, bridge.sdkReady, bridge.hasLiveAds()], ['standalone', false, false]);
+  assert.match(errors[0], /not ready after 5000ms/);
+
+  page.win.y8 = global;
+  page.events.dispatchEvent(new Event('y8sdk.ready'));
+  await settle();
+  page.events.dispatchEvent(new Event('y8sdk.ready'));
+  await settle();
+  assert.deepEqual(late, ['y8']);
+  assert.deepEqual(calls, [[{ appId: 'app', autoLogin: false }, { gameId: 'game' }]]);
+  assert.deepEqual([bridge.provider, bridge.sdkReady, bridge.hasLiveAds()], ['y8', true, true]);
+
+  for (const hooks of [undefined, { onAdPause() {} }]) {
+    const quiet = y8Page({ init() {} });
+    const sdk = quiet.win.y8;
+    delete quiet.win.y8;
+    stubGlobals(t, { window: quiet.win });
+    const noHook = createPortalBridge({ sdkLoadTimeoutMs: 10 });
+    if (hooks) noHook.setHooks(hooks);
+    const waiting = noHook.init();
+    t.mock.timers.tick(10);
+    await waiting;
+    quiet.win.y8 = sdk;
+    quiet.events.dispatchEvent(new Event('y8sdk.ready'));
+    await settle();
+    assert.equal(noHook.provider, 'y8');
+  }
+
+  const failing = y8Page({ init: () => Promise.reject(new Error('offline')) });
+  const failingSdk = failing.win.y8;
+  delete failing.win.y8;
+  stubGlobals(t, { window: failing.win });
+  const failed = createPortalBridge({ sdkLoadTimeoutMs: 10, analytics });
+  failed.setHooks({ onAdPause() {}, onLateSdkReady: (provider) => late.push(provider) });
+  const failedInit = failed.init();
+  t.mock.timers.tick(10);
+  await failedInit;
+  failing.win.y8 = failingSdk;
+  failing.events.dispatchEvent(new Event('y8sdk.ready'));
+  await settle();
+  assert.deepEqual([failed.provider, late], ['standalone', ['y8']]);
+  assert.match(errors.at(-1)!, /initialization failed or timed out/);
+
+  await bridgeOn(t, y8Page({ init() {} }, {}).win, { analytics });
+  assert.match(errors.at(-1)!, /requires an appId/);
+});
+
 test('async SDK tags may load later; missing SDKs stop waiting at initTimeoutMs', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   for (const target of ['crazygames', 'poki', 'playhop']) {

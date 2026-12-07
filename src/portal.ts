@@ -210,6 +210,11 @@ export interface PortalHooks<TIap extends string = string> {
   onAdPause: (active: boolean) => void;
   onCloudSaveLoaded?: (rawJson: string) => void;
   onIapRestored?: (ids: TIap[]) => void;
+  /**
+   * Called once when a portal SDK attaches after `init()` already resolved standalone (Y8 only today). Re-check
+   * `hasLiveAds()` / `supportsAds()` here to show ad buttons that were hidden at boot.
+   */
+  onLateSdkReady?: (provider: PortalProvider) => void;
 }
 
 export interface PortalBridgeOptions<TIap extends string = string> {
@@ -231,6 +236,12 @@ export interface PortalBridgeOptions<TIap extends string = string> {
   standaloneInstantReward?: boolean;
   /** Ad SDK init timeout in ms (default: 6000). */
   initTimeoutMs?: number;
+  /**
+   * How long `init()` waits for a Y8 SDK that has not loaded or initialised yet before it resolves standalone so the
+   * game can boot (default: 5000, never above `initTimeoutMs`). The bridge still attaches when `y8sdk.ready` arrives
+   * later and then calls `onLateSdkReady`.
+   */
+  sdkLoadTimeoutMs?: number;
   /** Ad playback timeout in ms so stuck SDK callbacks never soft-lock audio/UI (default: 35000). */
   adTimeoutMs?: number;
   /** Optional analytics instance to auto-track ad & midgame funnel events. */
@@ -307,6 +318,7 @@ export class PortalBridge<TIap extends string = string> {
   private readonly defaultTarget: PortalTarget;
   private readonly standaloneInstantReward: boolean;
   private readonly initTimeoutMs: number;
+  private readonly sdkLoadTimeoutMs: number;
   private readonly adTimeoutMs: number;
   private readonly analytics?: PlatformAnalytics;
   private readonly y8Config?: Y8Config;
@@ -319,6 +331,7 @@ export class PortalBridge<TIap extends string = string> {
     this.defaultTarget = opts.defaultTarget ?? 'itch';
     this.standaloneInstantReward = opts.standaloneInstantReward ?? false;
     this.initTimeoutMs = opts.initTimeoutMs ?? 6_000;
+    this.sdkLoadTimeoutMs = opts.sdkLoadTimeoutMs ?? 5_000;
     this.adTimeoutMs = opts.adTimeoutMs ?? 35_000;
     this.analytics = opts.analytics;
     this.y8Config = opts.y8;
@@ -382,36 +395,15 @@ export class PortalBridge<TIap extends string = string> {
       if (target === 'y8') {
         const config = this.y8Config ?? window.__Y8_CONFIG__;
         if (!config?.appId) throw new Error('Y8 requires an appId from its SDK Initialization page');
-        let onReady!: () => void;
-        const startedAt = Date.now();
-        try {
-          this.y8Sdk = await withTimeout<Y8SDK | null>(new Promise<Y8SDK>((resolve, reject) => {
-            onReady = () => {
-              try {
-                resolve(window.y8!.sdk());
-              } catch (error) {
-                reject(error);
-              }
-            };
-            window.addEventListener('y8sdk.ready', onReady, { once: true });
-            window.y8?.emitReadyEvent();
-          }), null, timeoutMs);
-        } finally {
-          window.removeEventListener('y8sdk.ready', onReady);
+        const loadTimeoutMs = Math.min(this.sdkLoadTimeoutMs, timeoutMs);
+        const attached = this.attachY8(config);
+        const result = await withTimeout<boolean | 'late'>(attached, 'late', loadTimeoutMs);
+        if (result === 'late') {
+          this.analytics?.trackError('runtime', `Y8 SDK not ready after ${loadTimeoutMs}ms; started standalone`, 'portal');
+          void attached.then((ok) => {
+            if (ok) this.hooks?.onLateSdkReady?.(this.provider);
+          });
         }
-        if (!this.y8Sdk) throw new Error('Y8 SDK load timed out');
-        const ready = await withTimeout(
-          Promise.resolve(this.y8Sdk.init(
-            { appId: config.appId, autoLogin: false },
-            config.gameId ? { gameId: config.gameId } : undefined,
-          )).then(() => true),
-          false,
-          Math.max(0, timeoutMs - (Date.now() - startedAt)),
-        );
-        if (!ready) throw new Error('Y8 SDK initialization failed or timed out');
-        this.provider = 'y8';
-        this.sdkReady = true;
-        this.y8AdsEnabled = Boolean(config.gameId && this.y8Sdk.showAd);
         return null;
       }
       if (target === 'crazygames' || target === 'poki' || target === 'playhop') {
@@ -469,6 +461,43 @@ export class PortalBridge<TIap extends string = string> {
     }
 
     return detectedLang;
+  }
+
+  /**
+   * Resolves true once Y8 is attached. Keeps listening for `y8sdk.ready` after `init()` stopped waiting, so a slow
+   * SDK still attaches later; its own `init()` call is bounded by `initTimeoutMs` from the ready event.
+   */
+  private async attachY8(config: Y8Config): Promise<boolean> {
+    try {
+      const sdk = await new Promise<Y8SDK>((resolve, reject) => {
+        const onReady = () => {
+          try {
+            resolve(window.y8!.sdk());
+          } catch (error) {
+            reject(error);
+          }
+        };
+        window.addEventListener('y8sdk.ready', onReady, { once: true });
+        window.y8?.emitReadyEvent();
+      });
+      const ready = await withTimeout(
+        Promise.resolve(sdk.init(
+          { appId: config.appId, autoLogin: false },
+          config.gameId ? { gameId: config.gameId } : undefined,
+        )).then(() => true),
+        false,
+        this.initTimeoutMs,
+      );
+      if (!ready) throw new Error('Y8 SDK initialization failed or timed out');
+      this.y8Sdk = sdk;
+      this.provider = 'y8';
+      this.sdkReady = true;
+      this.y8AdsEnabled = Boolean(config.gameId && sdk.showAd);
+      return true;
+    } catch (error) {
+      this.analytics?.trackError('runtime', `Portal SDK initialization: ${String(error)}`, 'portal');
+      return false;
+    }
   }
 
   signalReady(): void {

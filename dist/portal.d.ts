@@ -147,6 +147,11 @@ export interface PortalHooks<TIap extends string = string> {
     onAdPause: (active: boolean) => void;
     onCloudSaveLoaded?: (rawJson: string) => void;
     onIapRestored?: (ids: TIap[]) => void;
+    /**
+     * Called once when a portal SDK attaches after `init()` already resolved standalone (Y8 only today). Re-check
+     * `hasLiveAds()` / `supportsAds()` here to show ad buttons that were hidden at boot.
+     */
+    onLateSdkReady?: (provider: PortalProvider) => void;
 }
 export interface PortalBridgeOptions<TIap extends string = string> {
     /**
@@ -167,6 +172,12 @@ export interface PortalBridgeOptions<TIap extends string = string> {
     standaloneInstantReward?: boolean;
     /** Ad SDK init timeout in ms (default: 6000). */
     initTimeoutMs?: number;
+    /**
+     * How long `init()` waits for a Y8 SDK that has not loaded or initialised yet before it resolves standalone so the
+     * game can boot (default: 5000, never above `initTimeoutMs`). The bridge still attaches when `y8sdk.ready` arrives
+     * later and then calls `onLateSdkReady`.
+     */
+    sdkLoadTimeoutMs?: number;
     /** Ad playback timeout in ms so stuck SDK callbacks never soft-lock audio/UI (default: 35000). */
     adTimeoutMs?: number;
     /** Optional analytics instance to auto-track ad & midgame funnel events. */
@@ -198,6 +209,7 @@ export declare class PortalBridge<TIap extends string = string> {
     private readonly defaultTarget;
     private readonly standaloneInstantReward;
     private readonly initTimeoutMs;
+    private readonly sdkLoadTimeoutMs;
     private readonly adTimeoutMs;
     private readonly analytics?;
     private readonly y8Config?;
@@ -217,6 +229,11 @@ export declare class PortalBridge<TIap extends string = string> {
     /** Game Jolt and itch allow outbound links; Y8 and ad portals do not. */
     supportsExternalLinks(): boolean;
     init(): Promise<KitLang | null>;
+    /**
+     * Resolves true once Y8 is attached. Keeps listening for `y8sdk.ready` after `init()` stopped waiting, so a slow
+     * SDK still attaches later; its own `init()` call is bounded by `initTimeoutMs` from the ready event.
+     */
+    private attachY8;
     signalReady(): void;
     setGameplayActive(active: boolean): void;
     gameplayStart(): void;

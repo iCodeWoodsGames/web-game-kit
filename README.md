@@ -14,7 +14,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.2.0
+npm install github:iCodeWoodsGames/web-game-kit#v1.3.0
 ```
 
 ## Quickstart
@@ -87,13 +87,13 @@ Optional `portal.config.json` in the game root:
 
 The default list is `crazygames`, `itch`, `y8`, `gamejolt`. An explicit existing list is never rewritten: update it when upgrading. Y8 requires a real `y8.appId`; packing fails with instructions if it is missing. Remove `gameId` entirely for an ad-free Y8 build. The kit sets `autoLogin: false`, installs the `y8sdk.ready` listener before `emitReadyEvent()`, and keeps the game playable when SDK loading or initialization fails. Y8 disallows outbound links even without ads. Game Jolt needs no ad SDK and never exposes native IAP.
 
-SDK scripts are async, and target/config injection precedes the game's scripts. Always `await portal.init()` before `signalReady()` and gameplay. A game with its own CSP must permit `https://cdn.y8.com` in `script-src` and Y8's documented connection hosts (`account.y8.com`, `playtomic.y8.com`, `t.y8.com`, `www.y8.com`); this packer does not weaken an existing CSP.
+SDK scripts are async, and target/config injection precedes the game's scripts. Always `await portal.init()` before `signalReady()` and gameplay. On Y8, `init()` waits at most `sdkLoadTimeoutMs` (default 5 s, never above `initTimeoutMs`) for `y8sdk.ready` and the SDK's own `init()`; after that it resolves standalone so the first screen is never held by a slow SDK. The bridge keeps listening and attaches when Y8 becomes ready, then calls `onLateSdkReady('y8')` once: re-check `portal.hasLiveAds()` there to show ad buttons hidden at boot. A game with its own CSP must permit `https://cdn.y8.com` in `script-src` and Y8's documented connection hosts (`account.y8.com`, `playtomic.y8.com`, `t.y8.com`, `www.y8.com`); this packer does not weaken an existing CSP.
 
 GameAnalytics uses `GA_GAME_KEY` / `GA_SECRET_KEY` or per-portal overrides in the shell or gitignored `.env.analytics.local`: `GA_CRAZYGAMES_*`, `GA_ITCH_*`, `GA_GAMEJOLT_*`. Y8 ignores analytics keys. Legacy Poki remains zero-external by default; legacy Playhop keeps its isolated Metrica path.
 
 CrazyGames builds fail above 1,500 files, 250 MB total or 50 MB initial download (20 MB with `"crazygamesMobile": true`, decimal MB). By default every file counts as initial. For genuinely lazy-loaded assets, set `"initialFiles": ["index.html", "assets/app.js", "..."]` to the full initial dependency set; the list must include `index.html` and existing files. This is a conservative static budget check, not a network-waterfall measurement.
 
-Y8 and strict Poki builds reject literal external URLs (including escaped/protocol-relative ones) in HTML, JS, CSS, JSON and SVG, except their exact SDK URL and SVG's namespace. The audit deliberately fails closed, including URLs in unreachable code: move disallowed links/telemetry out of those bundles. It cannot prove the absence of dynamically assembled URLs; test the packed build with SDK failures and a network log before submission.
+Y8 and strict Poki builds reject literal external URLs (including escaped/protocol-relative ones) in HTML, JS, CSS, JSON and SVG, except their exact SDK URL and SVG's namespace. The audit unescapes `\/` first, so an inline regex such as `/Line\//i` reads as a protocol-relative URL and fails it: use `new RegExp('Line/', 'i')` or a string test instead. The audit deliberately fails closed, including URLs in unreachable code: move disallowed links/telemetry out of those bundles. It cannot prove the absence of dynamically assembled URLs; test the packed build with SDK failures and a network log before submission.
 
 When the shared game bundle contains link-enabled feedback or analytics code, create a genuinely separate no-links/no-telemetry Y8 build at compile time. Set `"portalDistDirs": {"y8": "dist-y8"}` to package that build while the other targets use `distDir` (default `dist`). The same map supports a separately sanitized legacy Poki build. Runtime target checks alone do not remove URL literals and will not satisfy the conservative audit.
 
@@ -116,9 +116,13 @@ settingsCheckbox.onchange = () => analytics.setEnabled(settingsCheckbox.checked)
 
 Disabling persists per game, drops queued events and aborts in-flight GameAnalytics requests. Enabling starts a new session using the last `init()` parameters. Requests already received by the server cannot be recalled. If storage is blocked, the choice lasts for the current instance only. The local diagnostic error buffer remains usable while telemetry is off. Host matching is exact or `*.subdomain`; wildcard entries do not include the apex.
 
+## Upgrade from v1.2.0
+
+Install the v1.3.0 tag. A game that raced `portal.init()` against its own boot ceiling on Y8 can drop that workaround: move its late-ready handling into the `onLateSdkReady` hook. Leave `sdkLoadTimeoutMs` at its default unless the game's own boot ceiling is shorter.
+
 ## Upgrade from v1.1.x
 
-Install the v1.2.0 tag, update `portal.config.json` to the four launch targets above, obtain the game's Y8 IDs, and rebuild with `npm run pack:portals`. Commit both dependency manifests. Remove Poki-only post-pack assumptions (for example scripts that unconditionally open a Poki ZIP), and do not upload old ZIPs left in `dist-portals`.
+Install the v1.3.0 tag, update `portal.config.json` to the four launch targets above, obtain the game's Y8 IDs, and rebuild with `npm run pack:portals`. Commit both dependency manifests. Remove Poki-only post-pack assumptions (for example scripts that unconditionally open a Poki ZIP), and do not upload old ZIPs left in `dist-portals`.
 
 Use the bridge and feedback helpers instead of local target unions or hardcoded portal checks: Y8 has no outbound links, Game Jolt does; neither supports IAP. Game Jolt's actual game frame is often `cdn-files.gamejolt.net` or `serve.gamejolt.net`, so an analytics host allow-list needs `*.gamejolt.net`. Run the game's full gate and packed-build smoke tests; these kit changes do not replace first-submission or real-device approval.
 
