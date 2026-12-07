@@ -164,6 +164,10 @@ export class PortalBridge {
         }
         return this.defaultTarget;
     }
+    /** Poki and CrazyGames pace midgame ads in their SDKs; a client-side cooldown would only drop ad opportunities. */
+    pacesAdsItself() {
+        return this.provider === 'poki' || this.provider === 'crazygames';
+    }
     hasLiveAds() {
         return this.provider === 'crazygames' || this.provider === 'playhop' || this.provider === 'poki';
     }
@@ -365,7 +369,7 @@ export class PortalBridge {
             return false;
         }
         const now = opts?.nowMs ?? Date.now();
-        if (this.lastMidgameAt > 0 && now - this.lastMidgameAt < this.midgameCooldownMs) {
+        if (!this.pacesAdsItself() && this.lastMidgameAt > 0 && now - this.lastMidgameAt < this.midgameCooldownMs) {
             this.analytics?.trackMidgame(false);
             return false;
         }

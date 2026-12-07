@@ -49,6 +49,58 @@ test('portal bridge: safeStorage fallback, language detection & portal capabilit
   assert.equal(adRes.reason, 'unavailable');
 });
 
+test('midgame pacing: Poki and CrazyGames SDKs pace ads, other ad portals keep the client cooldown', async () => {
+  const g = globalThis as Record<string, unknown>;
+  const savedWindow = g.window;
+  try {
+    let pokiBreaks = 0;
+    g.window = { PokiSDK: { init: async () => {}, commercialBreak: async () => { pokiBreaks += 1; }, gameplayStart() {}, gameplayStop() {} } };
+    const poki = createPortalBridge({ validIapIds: [] as const });
+    await poki.init();
+    assert.equal(poki.provider, 'poki');
+    assert.equal(poki.pacesAdsItself(), true);
+    assert.equal(await poki.requestMidgameAd({ nowMs: 1_000 }), true);
+    assert.equal(await poki.requestMidgameAd({ nowMs: 2_000 }), true, 'no client-side timer on Poki');
+    assert.equal(pokiBreaks, 2);
+
+    let cgAds = 0;
+    g.window = {
+      CrazyGames: {
+        SDK: {
+          init: async () => {},
+          game: { loadingStart() {}, loadingStop() {}, gameplayStart() {}, gameplayStop() {} },
+          ad: { requestAd: (_type: string, cb: { adFinished: () => void }) => { cgAds += 1; cb.adFinished(); } },
+        },
+      },
+    };
+    const cg = createPortalBridge({ validIapIds: [] as const });
+    await cg.init();
+    assert.equal(cg.provider, 'crazygames');
+    assert.equal(await cg.requestMidgameAd({ nowMs: 1_000 }), true);
+    assert.equal(await cg.requestMidgameAd({ nowMs: 2_000 }), true, 'CrazyGames SDK paces midrolls itself');
+    assert.equal(cgAds, 2);
+
+    let yaAds = 0;
+    g.window = {
+      YaGames: {
+        init: async () => ({
+          environment: { i18n: { lang: 'en' } },
+          features: { LoadingAPI: { ready() {} } },
+          adv: { showFullscreenAdv: ({ callbacks }: { callbacks: { onClose: (shown: boolean) => void } }) => { yaAds += 1; callbacks.onClose(true); } },
+        }),
+      },
+    };
+    const other = createPortalBridge({ validIapIds: [] as const });
+    await other.init();
+    assert.equal(other.pacesAdsItself(), false);
+    assert.equal(await other.requestMidgameAd({ nowMs: 1_000 }), true);
+    assert.equal(await other.requestMidgameAd({ nowMs: 2_000 }), false, 'client cooldown still applies elsewhere');
+    assert.equal(yaAds, 1);
+  } finally {
+    g.window = savedWindow;
+  }
+});
+
 test('analytics: portal CSP/zero-external routing, GA HMAC-SHA256 signing & error buffer', async () => {
   const cfg = { gaGameKey: 'g_key', gaSecretKey: 's_secret_123', ymCounterId: 98765432 };
 
@@ -170,6 +222,12 @@ test('web-game-pack CLI: packs 4 compliant portal ZIPs & respects Poki/Playhop i
       'GA_GAME_KEY=test_ga_key\nGA_SECRET_KEY=test_ga_secret\nYM_PLAYHOP_COUNTER_ID=11223344\n',
     );
 
+    // No `portals` list: only the default portals, without Playhop.
+    const defaults = packPortals(tmp);
+    assert.deepEqual(defaults.map((r) => r.id), ['crazygames', 'poki', 'itch']);
+    rmSync(path.join(tmp, 'dist-portals'), { recursive: true, force: true });
+
+    writeFileSync(path.join(tmp, 'portal.config.json'), JSON.stringify({ portals: ['playhop', 'crazygames', 'poki', 'itch'] }));
     const results = packPortals(tmp);
     assert.equal(results.length, 4);
     for (const r of results) assert.equal(existsSync(r.zipPath), true);

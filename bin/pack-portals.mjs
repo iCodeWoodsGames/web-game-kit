@@ -87,7 +87,7 @@ export function packPortals(root = process.cwd()) {
   const pokiZeroExternal = cfg.pokiZeroExternal !== false;
   const portalIds = Array.isArray(cfg.portals) && cfg.portals.length > 0
     ? cfg.portals
-    : ['playhop', 'crazygames', 'poki', 'itch'];
+    : ['crazygames', 'poki', 'itch']; // Playhop is packed only when listed explicitly
 
   const indexPath = path.join(distDir, 'index.html');
   if (!existsSync(indexPath)) {

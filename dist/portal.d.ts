@@ -120,7 +120,11 @@ export interface PortalHooks<TIap extends string = string> {
     onIapRestored?: (ids: TIap[]) => void;
 }
 export interface PortalBridgeOptions<TIap extends string = string> {
-    /** Minimum milliseconds between midgame commercial breaks (default: 185_000ms). */
+    /**
+     * Minimum milliseconds between midgame breaks on portals whose SDK does not pace ads itself (default 185_000ms,
+     * never below 180_000ms). Ignored on Poki and CrazyGames: their SDKs pace ads, so the game asks at every natural
+     * break, and Poki forbids client-side ad timers.
+     */
     midgameCooldownMs?: number;
     /** Cloud save key stored in Yandex Games player data. */
     cloudSaveKey?: string;
@@ -167,6 +171,8 @@ export declare class PortalBridge<TIap extends string = string> {
     setHooks(hooks: PortalHooks<TIap>): void;
     /** Defaults unannotated production builds to `defaultTarget` (`'itch'`). */
     getTarget(): PortalTarget;
+    /** Poki and CrazyGames pace midgame ads in their SDKs; a client-side cooldown would only drop ad opportunities. */
+    pacesAdsItself(): boolean;
     hasLiveAds(): boolean;
     /** True when built for an ad portal, or when a live ad SDK is active. */
     supportsAds(): boolean;

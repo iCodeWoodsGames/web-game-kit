@@ -3,7 +3,7 @@
 Zero-dependency commercial HTML5 web-game SDK shared across **iCodeWoodsGames** titles.
 
 ## Features
-- **`@icodewoods/web-game-kit/portal`**: Unified 4-portal bridge (**Poki SDK v2**, **CrazyGames SDK v3**, **Playhop / Yandex Games SDK v2** cloud save + native IAP + leaderboards, and ad-free **itch.io**), `safeStorage` iframe fallback, `>= 180s` midgame ad cooldown, and `supportsExternalLinks()` gate.
+- **`@icodewoods/web-game-kit/portal`**: Unified 4-portal bridge (**Poki SDK v2**, **CrazyGames SDK v3**, **Playhop / Yandex Games SDK v2** cloud save + native IAP + leaderboards, and ad-free **itch.io**), `safeStorage` iframe fallback, a `>= 180s` midgame ad cooldown on portals that don't pace ads themselves (Poki and CrazyGames pace ads in their SDKs, so the kit asks at every natural break there), and `supportsExternalLinks()` gate.
 - **`@icodewoods/web-game-kit/analytics`**: Zero-PII per-portal analytics & client error reporter (**Poki** strict zero external requests by default, **Playhop** Yandex Metrica CSP-isolated, **CrazyGames / itch.io** GameAnalytics REST API v2 with `/init` + `server_ts` clock skew + `error` events + last-3 error ring buffer).
 - **`@icodewoods/web-game-kit/feedback`**: 5-language (`EN / 中文 / RU / ES / PT-BR`) privacy-safe diagnostic slip builder, strict ad-portal outbound-link blocking, pre-filled [`iCodeWoodsGames/feedback`](https://github.com/iCodeWoodsGames/feedback) & `mailto:` URLs on standalone/itch.io, and iframe-safe clipboard helper.
 - **`web-game-pack` CLI**: One-command multi-portal ZIP packer reading `package.json`, optional `portal.config.json`, and gitignored `.env.analytics.local`.
@@ -11,7 +11,7 @@ Zero-dependency commercial HTML5 web-game SDK shared across **iCodeWoodsGames** 
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.0.0
+npm install github:iCodeWoodsGames/web-game-kit#v1.1.0
 ```
 
 ## Quickstart
@@ -78,7 +78,7 @@ Optional `portal.config.json` in the game root:
 ```json
 {
   "slug": "my-game",
-  "portals": ["playhop", "crazygames", "poki", "itch"],
+  "portals": ["crazygames", "poki", "itch"],
   "pokiZeroExternal": true
 }
 ```

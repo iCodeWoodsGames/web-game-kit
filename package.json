@@ -1,6 +1,6 @@
 {
   "name": "@icodewoods/web-game-kit",
-  "version": "1.0.2",
+  "version": "1.1.0",
   "description": "Zero-dependency commercial web-game SDK: 4-portal bridge (Poki / CrazyGames / Playhop / itch.io), zero-PII analytics & error capture, 5-language portal-compliant feedback, and multi-portal ZIP packer.",
   "license": "MIT",
   "type": "module",
