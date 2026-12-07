@@ -1,0 +1,625 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import type { TestContext } from 'node:test';
+import type { PlatformAnalytics } from '../src/analytics.ts';
+import { PortalBridge, createPortalBridge, detectLangFromCode, safeStorage } from '../src/portal.ts';
+import type { PortalBridgeOptions } from '../src/portal.ts';
+import { MemoryStorage, blockedStorage, stubGlobals } from './helpers.ts';
+
+type Callbacks = Record<string, (arg?: unknown) => void>;
+
+/** A bridge initialised on a page whose `window` is `win` (where the portal SDK globals live). */
+async function bridgeOn(t: TestContext, win: Record<string, unknown>, opts?: PortalBridgeOptions): Promise<PortalBridge> {
+  stubGlobals(t, { window: win });
+  const bridge = new PortalBridge(opts);
+  await bridge.init();
+  return bridge;
+}
+
+/** Records the ad funnel the bridge reports to analytics. */
+function funnelSpy() {
+  const events: string[] = [];
+  const analytics = {
+    trackAd: (placement: string, stage: string) => events.push(`${placement}:${stage}`),
+    trackMidgame: (shown: boolean) => events.push(`midgame:${shown ? 'shown' : 'skipped'}`),
+  } as unknown as PlatformAnalytics;
+  return { events, analytics };
+}
+
+/** Lets every pending promise callback run (the SDK fakes here settle through microtasks only). */
+const settle = () => new Promise((resolve) => setImmediate(resolve));
+
+async function isPending(promise: Promise<unknown>): Promise<boolean> {
+  const marker = Symbol('pending');
+  return (await Promise.race([promise, settle().then(() => marker)])) === marker;
+}
+
+test('detectLangFromCode maps portal locales onto the kit languages, ignoring case', () => {
+  assert.equal(detectLangFromCode('ZH-Hant'), 'zh');
+  assert.equal(detectLangFromCode('ru'), 'ru');
+  assert.equal(detectLangFromCode('be-BY'), 'ru');
+  assert.equal(detectLangFromCode('PT'), 'pt');
+  assert.equal(detectLangFromCode('en-GB'), 'en');
+  for (const missing of ['', null, undefined]) assert.equal(detectLangFromCode(missing), 'en');
+});
+
+test('safeStorage writes everywhere and reads CrazyGames data first, then localStorage, then memory', (t) => {
+  const cgData = new MemoryStorage();
+  const local = new MemoryStorage();
+  stubGlobals(t, { window: { CrazyGames: { SDK: { data: cgData } } }, localStorage: local });
+
+  safeStorage.set('order_k', 'saved');
+  assert.equal(cgData.getItem('order_k'), 'saved');
+  assert.equal(local.getItem('order_k'), 'saved');
+
+  cgData.setItem('order_k', 'cloud');
+  assert.equal(safeStorage.get('order_k'), 'cloud');
+  cgData.removeItem('order_k');
+  local.setItem('order_k', 'local');
+  assert.equal(safeStorage.get('order_k'), 'local');
+  local.removeItem('order_k');
+  assert.equal(safeStorage.get('order_k'), 'saved', 'the in-memory copy outlives both stores');
+
+  safeStorage.set('order_k', 'again');
+  safeStorage.remove('order_k');
+  assert.equal(cgData.getItem('order_k'), null);
+  assert.equal(local.getItem('order_k'), null);
+  assert.equal(safeStorage.get('order_k'), null);
+});
+
+test('safeStorage falls through a CrazyGames data API that has no value or no getItem', (t) => {
+  const local = new MemoryStorage();
+  local.setItem('cg_partial_k', 'local');
+  stubGlobals(t, { window: { CrazyGames: { SDK: { data: { setItem() {} } } } }, localStorage: local });
+  assert.equal(safeStorage.get('cg_partial_k'), 'local');
+});
+
+test('safeStorage keeps working from memory when every backing store throws', (t) => {
+  stubGlobals(t, {
+    window: { CrazyGames: { SDK: { data: blockedStorage } } },
+    localStorage: blockedStorage,
+    sessionStorage: blockedStorage,
+  });
+  safeStorage.set('blocked_k', 'v1');
+  assert.equal(safeStorage.get('blocked_k'), 'v1');
+  safeStorage.remove('blocked_k');
+  assert.equal(safeStorage.get('blocked_k'), null);
+
+  safeStorage.setSession('blocked_session_k', 's1');
+  assert.equal(safeStorage.getSession('blocked_session_k'), 's1');
+});
+
+test('safeStorage session values use sessionStorage when it exists and memory otherwise', (t) => {
+  const session = new MemoryStorage();
+  stubGlobals(t, { sessionStorage: session });
+  safeStorage.setSession('session_k', 'first');
+  assert.equal(session.getItem('session_k'), 'first');
+  session.setItem('session_k', 'from-storage');
+  assert.equal(safeStorage.getSession('session_k'), 'from-storage');
+  session.removeItem('session_k');
+  assert.equal(safeStorage.getSession('session_k'), 'first');
+
+  stubGlobals(t, { sessionStorage: undefined });
+  safeStorage.setSession('memory_session_k', 'm');
+  assert.equal(safeStorage.getSession('memory_session_k'), 'm');
+  assert.equal(safeStorage.getSession('never_set_k'), null);
+});
+
+test('a standalone build gates ads, IAP and outbound links by its build target', (t) => {
+  // [supportsAds, isAdBlocked, supportsIap, supportsExternalLinks]
+  const expected = {
+    itch: [false, false, false, true],
+    dev: [true, false, true, true],
+    poki: [true, true, false, false],
+    crazygames: [true, true, false, false],
+    playhop: [true, true, true, false],
+  };
+  for (const [target, gates] of Object.entries(expected)) {
+    stubGlobals(t, { window: { __PORTAL_TARGET__: target } });
+    const bridge = createPortalBridge();
+    assert.equal(bridge.getTarget(), target);
+    assert.equal(bridge.hasLiveAds(), false);
+    assert.deepEqual(
+      [bridge.supportsAds(), bridge.isAdBlocked(), bridge.supportsIap(), bridge.supportsExternalLinks()],
+      gates,
+      target,
+    );
+  }
+});
+
+test('getTarget falls back to defaultTarget (itch unless configured) when the build is not annotated', (t) => {
+  assert.equal(createPortalBridge({ defaultTarget: 'dev' }).getTarget(), 'dev', 'no window at all');
+  stubGlobals(t, { window: {} });
+  assert.equal(createPortalBridge().getTarget(), 'itch');
+  assert.equal(createPortalBridge({ defaultTarget: 'crazygames' }).getTarget(), 'crazygames');
+});
+
+test('init without a window (Node, workers) stays standalone and returns no language', async () => {
+  const bridge = createPortalBridge();
+  assert.equal(await bridge.init(), null);
+  assert.deepEqual([bridge.provider, bridge.sdkReady], ['standalone', false]);
+});
+
+test('init runs once; without a portal SDK the bridge stays standalone', async (t) => {
+  const win: Record<string, unknown> = {};
+  const bridge = await bridgeOn(t, win);
+  assert.deepEqual([bridge.provider, bridge.sdkReady], ['standalone', false]);
+
+  let pokiInits = 0;
+  win.PokiSDK = { init: async () => { pokiInits += 1; } };
+  assert.equal(await bridge.init(), null);
+  assert.equal(bridge.provider, 'standalone', 'an SDK that appears later is not picked up');
+  assert.equal(pokiInits, 0);
+});
+
+test('Playhop init: language from the SDK, cloud save handed to the game, known purchases restored', async (t) => {
+  const calls: unknown[] = [];
+  const sdk = {
+    environment: { i18n: { lang: 'be' } },
+    getPlayer: async (opts: unknown) => {
+      calls.push(['getPlayer', opts]);
+      return {
+        getData: async (keys: string[]) => {
+          calls.push(['getData', keys]);
+          return { slot_a: '{"lvl":7}' };
+        },
+      };
+    },
+    getPayments: async (opts: unknown) => {
+      calls.push(['getPayments', opts]);
+      return { getPurchases: async () => [{ productID: 'no_ads' }, { productID: 'gems_old' }, {}, { productID: 'gems_100' }] };
+    },
+  };
+  stubGlobals(t, { window: { YaGames: { init: async () => sdk } } });
+  const bridge = createPortalBridge({ cloudSaveKey: 'slot_a', validIapIds: ['no_ads', 'gems_100'] as const });
+  const saves: string[] = [];
+  const restored: string[][] = [];
+  bridge.setHooks({ onAdPause() {}, onCloudSaveLoaded: (raw) => saves.push(raw), onIapRestored: (ids) => restored.push(ids) });
+
+  assert.equal(await bridge.init(), 'ru');
+  assert.deepEqual(
+    [bridge.provider, bridge.sdkReady, bridge.hasLiveAds(), bridge.pacesAdsItself(), bridge.supportsIap()],
+    ['playhop', true, true, false, true],
+  );
+  assert.deepEqual(calls, [['getPlayer', { scopes: false }], ['getData', ['slot_a']], ['getPayments', { signed: false }]]);
+  assert.deepEqual(saves, ['{"lvl":7}']);
+  assert.deepEqual(restored, [['no_ads', 'gems_100']]);
+});
+
+test('Playhop init restores every purchase when no IAP ids are configured, skipping entries without an id', async (t) => {
+  const sdk = { getPayments: async () => ({ getPurchases: async () => [{ productID: 'a' }, { productID: '' }, { productID: 'b' }] }) };
+  stubGlobals(t, { window: { YaGames: { init: async () => sdk } } });
+  const bridge = createPortalBridge();
+  const restored: string[][] = [];
+  bridge.setHooks({ onAdPause() {}, onIapRestored: (ids) => restored.push(ids) });
+  assert.equal(await bridge.init(), null, 'the SDK reported no language');
+  assert.deepEqual(restored, [['a', 'b']]);
+});
+
+test('Playhop init tolerates guest players, missing payments and saves that are not strings', async (t) => {
+  const fired: string[] = [];
+  const sdks = [
+    { getPlayer: () => Promise.reject(new Error('guest')), getPayments: () => Promise.reject(new Error('payments off')) },
+    { getPlayer: async () => undefined, getPayments: async () => undefined },
+    { getPlayer: async () => ({ getData: async () => ({ game_save: { lvl: 1 } }) }), getPayments: async () => ({}) },
+  ];
+  for (const sdk of sdks) {
+    stubGlobals(t, { window: { YaGames: { init: async () => sdk } } });
+    const bridge = createPortalBridge();
+    bridge.setHooks({ onAdPause() {}, onCloudSaveLoaded: () => fired.push('save'), onIapRestored: () => fired.push('iap') });
+    await bridge.init();
+    assert.deepEqual([bridge.provider, bridge.sdkReady], ['playhop', true]);
+  }
+  assert.deepEqual(fired, []);
+});
+
+test('Playhop init falls back to standalone when YaGames.init rejects or throws', async (t) => {
+  for (const init of [() => Promise.reject(new Error('blocked')), () => { throw new Error('sdk bug'); }]) {
+    const bridge = await bridgeOn(t, { YaGames: { init } });
+    assert.deepEqual([bridge.provider, bridge.sdkReady], ['standalone', false]);
+  }
+});
+
+test('init waits at most initTimeoutMs (6 s by default) for YaGames.init, then runs standalone', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  stubGlobals(t, { window: { YaGames: { init: () => new Promise(() => {}) } } });
+  const bridge = createPortalBridge();
+  const pending = bridge.init();
+  t.mock.timers.tick(5_999);
+  assert.equal(await isPending(pending), true);
+  t.mock.timers.tick(1);
+  assert.equal(await pending, null);
+  assert.deepEqual([bridge.provider, bridge.sdkReady], ['standalone', false]);
+});
+
+test('CrazyGames init starts the SDK and its loading signal; a stalled SDK init is capped by initTimeoutMs', async (t) => {
+  const log: string[] = [];
+  const bridge = await bridgeOn(t, {
+    CrazyGames: { SDK: { init: async () => { log.push('init'); }, game: { loadingStart: () => log.push('loadingStart') } } },
+  });
+  assert.deepEqual(log, ['init', 'loadingStart']);
+  assert.deepEqual(
+    [bridge.provider, bridge.sdkReady, bridge.pacesAdsItself(), bridge.supportsIap(), bridge.supportsExternalLinks()],
+    ['crazygames', true, true, false, false],
+  );
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  stubGlobals(t, { window: { CrazyGames: { SDK: { init: () => new Promise(() => {}) } } } });
+  const stalled = createPortalBridge({ initTimeoutMs: 1_500 });
+  const pending = stalled.init();
+  assert.equal(await isPending(pending), true);
+  t.mock.timers.tick(1_500);
+  await pending;
+  assert.equal(stalled.provider, 'crazygames', 'the game still runs with the SDK it has');
+});
+
+test('a CrazyGames SDK that throws during init leaves the bridge standalone', async (t) => {
+  const bridge = await bridgeOn(t, { CrazyGames: { SDK: { game: { loadingStart: () => { throw new Error('sdk bug'); } } } } });
+  assert.deepEqual([bridge.provider, bridge.sdkReady], ['standalone', false]);
+});
+
+test('Poki init goes live after PokiSDK.init, even when init rejects', async (t) => {
+  const bridge = await bridgeOn(t, { __PORTAL_TARGET__: 'poki', PokiSDK: { init: async () => {} } });
+  assert.deepEqual(
+    [bridge.provider, bridge.sdkReady, bridge.pacesAdsItself(), bridge.supportsAds(), bridge.isAdBlocked()],
+    ['poki', true, true, true, false],
+  );
+  const rejected = await bridgeOn(t, { PokiSDK: { init: () => Promise.reject(new Error('adblock')) } });
+  assert.equal(rejected.provider, 'poki');
+});
+
+test('signalReady tells the live SDK that loading finished, once, and survives SDK errors', async (t) => {
+  const log: string[] = [];
+  const pages = [
+    { CrazyGames: { SDK: { game: { loadingStop: () => log.push('cg.loadingStop') } } } },
+    { YaGames: { init: async () => ({ features: { LoadingAPI: { ready: () => log.push('ya.ready') } } }) } },
+    { PokiSDK: { gameLoadingFinished: () => log.push('poki.gameLoadingFinished') } },
+  ];
+  for (const page of pages) {
+    const bridge = await bridgeOn(t, page);
+    bridge.signalReady();
+    bridge.signalReady();
+  }
+  assert.deepEqual(log, ['cg.loadingStop', 'ya.ready', 'poki.gameLoadingFinished']);
+
+  const broken = await bridgeOn(t, { PokiSDK: { gameLoadingFinished: () => { throw new Error('sdk bug'); } } });
+  assert.doesNotThrow(() => broken.signalReady());
+});
+
+test('gameplay start/stop reaches the live SDK only when the state changes', async (t) => {
+  const log: string[] = [];
+  const pages = [
+    { CrazyGames: { SDK: { game: { gameplayStart: () => log.push('cg.start'), gameplayStop: () => log.push('cg.stop') } } } },
+    { YaGames: { init: async () => ({ features: { GameplayAPI: { start: () => log.push('ya.start'), stop: () => log.push('ya.stop') } } }) } },
+    { PokiSDK: { gameplayStart: () => log.push('poki.start'), gameplayStop: () => log.push('poki.stop') } },
+  ];
+  for (const page of pages) {
+    const bridge = await bridgeOn(t, page);
+    bridge.gameplayStop();
+    bridge.gameplayStart();
+    bridge.setGameplayActive(true);
+    bridge.gameplayStop();
+  }
+  assert.deepEqual(log, ['cg.start', 'cg.stop', 'ya.start', 'ya.stop', 'poki.start', 'poki.stop']);
+});
+
+test('SDK errors in gameplay and happytime calls never reach the game', async (t) => {
+  let calls = 0;
+  const boom = () => {
+    calls += 1;
+    throw new Error('sdk bug');
+  };
+  const bridge = await bridgeOn(t, { CrazyGames: { SDK: { game: { gameplayStart: boom, gameplayStop: boom, happytime: boom } } } });
+  assert.doesNotThrow(() => bridge.gameplayStart());
+  assert.doesNotThrow(() => bridge.gameplayStop());
+  assert.doesNotThrow(() => bridge.happytime());
+  assert.equal(calls, 3, 'the gameplay state still changed, so stop was forwarded too');
+});
+
+test('happytime is a CrazyGames-only signal', async (t) => {
+  let happy = 0;
+  const cg = await bridgeOn(t, { CrazyGames: { SDK: { game: { happytime: () => { happy += 1; } } } } });
+  cg.happytime();
+  const poki = await bridgeOn(t, { PokiSDK: {} });
+  poki.happytime();
+  assert.equal(happy, 1);
+});
+
+test('rewarded ads on standalone builds: dev and opted-in builds reward at once, itch is unavailable, an adblocked portal is blocked', async (t) => {
+  const spy = funnelSpy();
+  const request = async (target: string, opts: PortalBridgeOptions, placement: string) => {
+    stubGlobals(t, { window: { __PORTAL_TARGET__: target } });
+    return createPortalBridge({ ...opts, analytics: spy.analytics }).requestRewardedAd(placement);
+  };
+  assert.deepEqual(await request('dev', {}, 'revive'), { rewarded: true, reason: 'completed' });
+  assert.deepEqual(await request('itch', { standaloneInstantReward: true }, 'bonus'), { rewarded: true, reason: 'completed' });
+  assert.deepEqual(await request('itch', {}, 'gems'), { rewarded: false, reason: 'unavailable' });
+  assert.deepEqual(await request('poki', { standaloneInstantReward: true }, 'chest'), { rewarded: false, reason: 'blocked' });
+  assert.deepEqual(spy.events, [
+    'revive:start', 'revive:complete',
+    'bonus:start', 'bonus:complete',
+    'gems:start', 'gems:error',
+    'chest:start', 'chest:blocked',
+  ]);
+});
+
+test('Playhop rewarded ads pause the game and report completed, cancelled and error', async (t) => {
+  let outcome: 'rewarded' | 'closed' | 'failed' = 'rewarded';
+  const log: string[] = [];
+  const sdk = {
+    features: { GameplayAPI: { start: () => log.push('gameplay:on'), stop: () => log.push('gameplay:off') } },
+    adv: {
+      showRewardedVideo: ({ callbacks }: { callbacks: Callbacks }) => {
+        if (outcome === 'rewarded') callbacks.onRewarded();
+        if (outcome === 'failed') callbacks.onError(new Error('no fill'));
+        else callbacks.onClose();
+      },
+    },
+  };
+  const spy = funnelSpy();
+  const bridge = await bridgeOn(t, { YaGames: { init: async () => sdk } }, { analytics: spy.analytics });
+  bridge.setHooks({ onAdPause: (active) => log.push(`pause:${active}`) });
+  bridge.gameplayStart();
+  log.length = 0;
+
+  assert.deepEqual(await bridge.requestRewardedAd('revive'), { rewarded: true, reason: 'completed' });
+  outcome = 'closed';
+  assert.deepEqual(await bridge.requestRewardedAd('revive'), { rewarded: false, reason: 'cancelled' });
+  outcome = 'failed';
+  assert.deepEqual(await bridge.requestRewardedAd('chest'), { rewarded: false, reason: 'error' });
+
+  const perAd = ['gameplay:off', 'pause:true', 'pause:false', 'gameplay:on'];
+  assert.deepEqual(log, [...perAd, ...perAd, ...perAd]);
+  assert.deepEqual(spy.events, ['revive:start', 'revive:complete', 'revive:start', 'revive:skip', 'chest:start', 'chest:error']);
+  assert.equal(bridge.adInProgress, false);
+});
+
+test('a rewarded ad whose SDK never calls back times out after adTimeoutMs (35 s by default)', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const lateClose: Array<() => void> = [];
+  const sdk = { adv: { showRewardedVideo: ({ callbacks }: { callbacks: Callbacks }) => { lateClose.push(callbacks.onClose); } } };
+  const bridge = await bridgeOn(t, { YaGames: { init: async () => sdk } });
+  const pauses: boolean[] = [];
+  bridge.setHooks({ onAdPause: (active) => pauses.push(active) });
+
+  const ad = bridge.requestRewardedAd('revive');
+  t.mock.timers.tick(34_999);
+  assert.equal(await isPending(ad), true);
+  t.mock.timers.tick(1);
+  assert.deepEqual(await ad, { rewarded: false, reason: 'error' });
+
+  lateClose[0]();
+  await settle();
+  assert.deepEqual(pauses, [true, false], 'a late SDK callback changes nothing');
+  assert.equal(bridge.adInProgress, false);
+});
+
+test('CrazyGames rewarded ads: adFinished rewards, adError does not', async (t) => {
+  const requested: string[] = [];
+  let fail = false;
+  const requestAd = (type: string, cb: Callbacks) => {
+    requested.push(type);
+    if (fail) cb.adError('no fill');
+    else cb.adFinished();
+  };
+  const bridge = await bridgeOn(t, { CrazyGames: { SDK: { ad: { requestAd } } } });
+  assert.deepEqual(await bridge.requestRewardedAd('revive'), { rewarded: true, reason: 'completed' });
+  fail = true;
+  assert.deepEqual(await bridge.requestRewardedAd('revive'), { rewarded: false, reason: 'error' });
+  assert.deepEqual(requested, ['rewarded', 'rewarded']);
+});
+
+test('Poki rewarded ads: rewardedBreak decides the reward, a throwing SDK reports an error, the game always resumes', async (t) => {
+  let result: boolean | 'throw' = true;
+  const rewardedBreak = () => {
+    if (result === 'throw') throw new Error('sdk bug');
+    return Promise.resolve(result);
+  };
+  const bridge = await bridgeOn(t, { PokiSDK: { rewardedBreak } });
+  const pauses: boolean[] = [];
+  bridge.setHooks({ onAdPause: (active) => pauses.push(active) });
+
+  assert.deepEqual(await bridge.requestRewardedAd('x'), { rewarded: true, reason: 'completed' });
+  result = false;
+  assert.deepEqual(await bridge.requestRewardedAd('x'), { rewarded: false, reason: 'cancelled' });
+  result = 'throw';
+  assert.deepEqual(await bridge.requestRewardedAd('x'), { rewarded: false, reason: 'error' });
+  assert.deepEqual(pauses, [true, false, true, false, true, false]);
+  assert.equal(bridge.adInProgress, false);
+});
+
+test('only one ad plays at a time: requests during an ad are busy or skipped', async (t) => {
+  let finish: (ok: boolean) => void = () => {};
+  let breaks = 0;
+  const spy = funnelSpy();
+  const bridge = await bridgeOn(
+    t,
+    {
+      PokiSDK: {
+        rewardedBreak: () => new Promise<boolean>((resolve) => { finish = resolve; }),
+        commercialBreak: async () => { breaks += 1; },
+      },
+    },
+    { analytics: spy.analytics },
+  );
+  const first = bridge.requestRewardedAd('revive');
+  assert.equal(bridge.adInProgress, true);
+  assert.deepEqual(await bridge.requestRewardedAd('chest'), { rewarded: false, reason: 'busy' });
+  assert.equal(await bridge.requestMidgameAd(), false);
+
+  finish(true);
+  assert.deepEqual(await first, { rewarded: true, reason: 'completed' });
+  assert.equal(breaks, 0);
+  assert.deepEqual(spy.events, ['revive:start', 'midgame:skipped', 'revive:complete']);
+});
+
+test('a live portal SDK without an ad API: rewarded ads are unavailable, midgames are not shown', async (t) => {
+  const spy = funnelSpy();
+  for (const page of [{ CrazyGames: { SDK: {} } }, { YaGames: { init: async () => ({}) } }, { PokiSDK: {} }]) {
+    const bridge = await bridgeOn(t, page, { analytics: spy.analytics });
+    assert.deepEqual(await bridge.requestRewardedAd('x'), { rewarded: false, reason: 'unavailable' });
+    assert.equal(await bridge.requestMidgameAd({ nowMs: 1_000 }), false);
+  }
+  assert.deepEqual(spy.events, Array(3).fill(['x:start', 'x:error', 'midgame:skipped']).flat());
+});
+
+test('midgame ads are skipped for no-ads players and on standalone builds', async (t) => {
+  let breaks = 0;
+  const spy = funnelSpy();
+  const poki = await bridgeOn(t, { PokiSDK: { commercialBreak: async () => { breaks += 1; } } }, { analytics: spy.analytics });
+  assert.equal(await poki.requestMidgameAd({ noAds: true }), false);
+  const itch = await bridgeOn(t, { __PORTAL_TARGET__: 'itch' }, { analytics: spy.analytics });
+  assert.equal(await itch.requestMidgameAd(), false);
+  assert.equal(breaks, 0);
+  assert.deepEqual(spy.events, ['midgame:skipped', 'midgame:skipped']);
+});
+
+test('Playhop midgame: a close counts as shown unless the SDK says otherwise; errors do not, and start no cooldown', async (t) => {
+  let respond: (callbacks: Callbacks) => void = () => {};
+  const sdk = { adv: { showFullscreenAdv: ({ callbacks }: { callbacks: Callbacks }) => respond(callbacks) } };
+  const spy = funnelSpy();
+  const bridge = await bridgeOn(t, { YaGames: { init: async () => sdk } }, { analytics: spy.analytics });
+
+  respond = (cb) => cb.onClose(false);
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_000_000 }), false);
+  respond = (cb) => cb.onError(new Error('no fill'));
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_000_001 }), false);
+  respond = (cb) => cb.onClose();
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_000_002 }), true);
+  assert.deepEqual(spy.events, ['midgame:skipped', 'midgame:skipped', 'midgame:shown']);
+});
+
+test('Playhop midgame cooldown is at least 180 s (185 s by default), measured from the last shown ad', async (t) => {
+  const sdk = { adv: { showFullscreenAdv: ({ callbacks }: { callbacks: Callbacks }) => callbacks.onClose(true) } };
+  const spy = funnelSpy();
+  const eager = await bridgeOn(t, { YaGames: { init: async () => sdk } }, { midgameCooldownMs: 30_000, analytics: spy.analytics });
+  assert.equal(await eager.requestMidgameAd({ nowMs: 1_000_000 }), true);
+  assert.equal(await eager.requestMidgameAd({ nowMs: 1_179_999 }), false, 'never below 180 s');
+  assert.equal(await eager.requestMidgameAd({ nowMs: 1_180_000 }), true);
+  assert.deepEqual(spy.events, ['midgame:shown', 'midgame:skipped', 'midgame:shown']);
+
+  let now = 5_000_000;
+  t.mock.method(Date, 'now', () => now);
+  const standard = await bridgeOn(t, { YaGames: { init: async () => sdk } });
+  assert.equal(await standard.requestMidgameAd(), true);
+  now += 184_999;
+  assert.equal(await standard.requestMidgameAd(), false);
+  now += 1;
+  assert.equal(await standard.requestMidgameAd(), true);
+});
+
+test('a midgame whose SDK never calls back counts as not shown after adTimeoutMs', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const sdk = { adv: { showFullscreenAdv: () => {} } };
+  const bridge = await bridgeOn(t, { YaGames: { init: async () => sdk } }, { adTimeoutMs: 10_000 });
+  const midgame = bridge.requestMidgameAd({ nowMs: 1_000 });
+  t.mock.timers.tick(10_000);
+  assert.equal(await midgame, false);
+  assert.equal(bridge.adInProgress, false);
+});
+
+test('CrazyGames and Poki midgames: SDK errors count as not shown and the game resumes', async (t) => {
+  const log: string[] = [];
+  const types: string[] = [];
+  const cg = await bridgeOn(t, {
+    CrazyGames: { SDK: { ad: { requestAd: (type: string, cb: Callbacks) => { types.push(type); cb.adError('no fill'); } } } },
+  });
+  cg.setHooks({ onAdPause: (active) => log.push(`pause:${active}`) });
+  assert.equal(await cg.requestMidgameAd(), false);
+
+  const poki = await bridgeOn(t, {
+    PokiSDK: {
+      commercialBreak: () => { throw new Error('sdk bug'); },
+      gameplayStart: () => log.push('gameplay:on'),
+      gameplayStop: () => log.push('gameplay:off'),
+    },
+  });
+  poki.setHooks({ onAdPause: (active) => log.push(`pause:${active}`) });
+  poki.gameplayStart();
+  assert.equal(await poki.requestMidgameAd(), false);
+
+  assert.deepEqual(types, ['midgame']);
+  assert.deepEqual(log, ['pause:true', 'pause:false', 'gameplay:on', 'gameplay:off', 'pause:true', 'pause:false', 'gameplay:on']);
+});
+
+test('purchaseIap buys through Playhop payments, always succeeds in a dev preview and is refused elsewhere', async (t) => {
+  let fail = false;
+  const bought: unknown[] = [];
+  const payments = {
+    purchase: async (opts: unknown) => {
+      bought.push(opts);
+      if (fail) throw new Error('cancelled by player');
+      return { purchaseToken: 'tok' };
+    },
+  };
+  const playhop = await bridgeOn(t, { YaGames: { init: async () => ({ getPayments: async () => payments }) } });
+  assert.equal(await playhop.purchaseIap('no_ads'), true);
+  fail = true;
+  assert.equal(await playhop.purchaseIap('no_ads'), false);
+  assert.deepEqual(bought, [{ id: 'no_ads' }, { id: 'no_ads' }]);
+
+  const withoutPayments = await bridgeOn(t, { YaGames: { init: async () => ({}) } });
+  assert.equal(await withoutPayments.purchaseIap('no_ads'), false);
+  const sdkMissing = await bridgeOn(t, { __PORTAL_TARGET__: 'playhop' });
+  assert.equal(await sdkMissing.purchaseIap('no_ads'), false);
+  const dev = await bridgeOn(t, { __PORTAL_TARGET__: 'dev' });
+  assert.equal(await dev.purchaseIap('no_ads'), true);
+  const itch = await bridgeOn(t, { __PORTAL_TARGET__: 'itch' });
+  assert.equal(await itch.purchaseIap('no_ads'), false);
+});
+
+test('saveCloud pushes Playhop saves at most every 20 s unless immediate, and swallows SDK failures', async (t) => {
+  let now = 1_000_000;
+  t.mock.method(Date, 'now', () => now);
+  let failure: 'none' | 'reject' | 'throw' = 'none';
+  const pushes: unknown[] = [];
+  const player = {
+    setData: (data: unknown, flush: boolean) => {
+      pushes.push([data, flush]);
+      if (failure === 'throw') throw new Error('sdk bug');
+      return failure === 'reject' ? Promise.reject(new Error('quota')) : Promise.resolve();
+    },
+  };
+  const bridge = await bridgeOn(t, { YaGames: { init: async () => ({ getPlayer: async () => player }) } }, { cloudSaveKey: 'slot' });
+
+  bridge.saveCloud('s1');
+  now += 19_999;
+  bridge.saveCloud('s2');
+  bridge.saveCloud('s3', true);
+  now += 20_000;
+  failure = 'reject';
+  bridge.saveCloud('s4');
+  now += 20_000;
+  failure = 'throw';
+  assert.doesNotThrow(() => bridge.saveCloud('s5'));
+  await settle(); // node:test fails a test whose rejection escapes, so this also checks that 'quota' was swallowed
+
+  assert.deepEqual(pushes, [[{ slot: 's1' }, false], [{ slot: 's3' }, true], [{ slot: 's4' }, false], [{ slot: 's5' }, false]]);
+});
+
+test('saveCloud is a no-op off Playhop or without player data', async (t) => {
+  let pushes = 0;
+  const poki = await bridgeOn(t, { PokiSDK: {} });
+  poki.saveCloud('x', true);
+  const guest = await bridgeOn(t, { YaGames: { init: async () => ({ getPlayer: async () => ({}) }) } });
+  guest.saveCloud('x', true);
+  const other = await bridgeOn(t, { YaGames: { init: async () => ({ getPlayer: async () => ({ setData: async () => { pushes += 1; } }) }) } });
+  other.saveCloud('x', true);
+  assert.equal(pushes, 1);
+});
+
+test('submitLeaderboardScore sends whole positive scores to the Playhop leaderboard and ignores the rest', async (t) => {
+  const submitted: unknown[] = [];
+  const leaderboards = { setLeaderboardScore: async (name: string, score: number) => { submitted.push([name, score]); } };
+  const bridge = await bridgeOn(t, { YaGames: { init: async () => ({ getLeaderboards: async () => leaderboards }) } }, { leaderboardName: 'weekly' });
+  for (const score of [1234.9, 0, -5, Number.NaN, Number.POSITIVE_INFINITY]) bridge.submitLeaderboardScore(score);
+  await settle();
+  assert.deepEqual(submitted, [['weekly', 1234]]);
+
+  const failing = await bridgeOn(t, { YaGames: { init: async () => ({ getLeaderboards: () => Promise.reject(new Error('offline')) }) } });
+  failing.submitLeaderboardScore(10);
+  await settle(); // an escaped 'offline' rejection would fail this test
+
+  const poki = await bridgeOn(t, { PokiSDK: {} });
+  assert.doesNotThrow(() => poki.submitLeaderboardScore(10));
+});
