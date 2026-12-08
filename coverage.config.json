@@ -6,7 +6,12 @@
     "src/**/*.ts",
     "bin/**/*.mjs"
   ],
-  "exclude": [],
+  "exclude": [
+    {
+      "glob": "bin/layout-page.mjs",
+      "why": "in-page layout checks serialised by Playwright; need a real DOM, covered by scripts/layout-e2e.mjs in CI's layout-e2e job"
+    }
+  ],
   "nodeArgs": [
     "--import",
     "./scripts/ts-resolve.mjs"

@@ -1,0 +1,50 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>layout gate fixture</title>
+<style>
+  body { margin: 0; font: 16px sans-serif; }
+  .abs { position: absolute; }
+  button { padding: 0; border: 0; background: #ddd; font: 16px sans-serif; }
+  .ok { left: 10px; top: 10px; width: 48px; height: 48px; }
+  .clip { left: 10px; top: 80px; width: 60px; overflow: hidden; white-space: nowrap; }
+  .ellipsis { left: 10px; top: 110px; width: 60px; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; display: block; }
+  .spill { position: relative; left: 10px; top: 140px; width: 50px; height: 48px; white-space: nowrap; }
+  .off { left: -80px; top: 300px; width: 60px; height: 48px; }
+  .a { left: 200px; top: 200px; width: 60px; height: 50px; }
+  .b { left: 255px; top: 240px; width: 60px; height: 50px; }
+  .under { left: 100px; top: 400px; width: 60px; height: 50px; }
+  .cover { left: 90px; top: 390px; width: 100px; height: 80px; background: rgba(0,0,0,0.1); z-index: 2; }
+  .tiny { left: 300px; top: 20px; width: 20px; height: 20px; }
+  .toasts { left: 0; top: 500px; pointer-events: none; }
+  .toasts > div { width: 120px; height: 30px; background: #ffc; }
+  .veil { left: 0; top: 490px; width: 200px; height: 60px; background: #eee; z-index: 3; }
+</style>
+</head>
+<body>
+  <button class="abs ok" data-action="ok">OK</button>
+  <div class="abs clip" data-id="clip">This text is far too long for the box</div>
+  <span class="abs ellipsis" data-id="ellipsis">This text is far too long too</span>
+  <button class="spill" data-action="spill">Spilling label text</button>
+  <button class="abs off" data-action="off">Off</button>
+  <button class="abs a" data-action="a">A</button>
+  <button class="abs b" data-action="b">B</button>
+  <button class="abs under" data-action="under">Under</button>
+  <div class="abs cover"></div>
+  <button class="abs tiny" data-action="tiny">x</button>
+  <div class="abs toasts"><div>Toast</div></div>
+  <div class="abs veil"></div>
+  <canvas id="c" width="200" height="50" class="abs" style="left:400px;top:400px"></canvas>
+  <script>
+    const ctx = document.getElementById('c').getContext('2d');
+    ctx.font = '16px sans-serif';
+    ctx.fillText('A very long canvas label', 0, 20, 40);
+    ctx.fillText('Fits', 0, 40, 200);
+    window.__LAYOUT_BOXES__ = () => [
+      { id: 'pad', x: 10, y: 10, w: 50, h: 50 },
+      { id: 'board', x: 40, y: 40, w: 50, h: 50 },
+    ];
+  </script>
+</body>
+</html>

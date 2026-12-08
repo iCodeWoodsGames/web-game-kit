@@ -8,6 +8,7 @@ Zero-dependency commercial HTML5 web-game SDK shared across **iCodeWoodsGames** 
 - **`@icodewoods/web-game-kit/feedback`**: 5-language (`EN / 中文 / RU / ES / PT-BR`) diagnostic slips. Y8 and ad portals are copy-only; itch.io and Game Jolt allow GitHub/email feedback.
 - **`@icodewoods/web-game-kit/feedback-send`**: one-tap in-game notes (bug, idea or praise, up to 300 characters) sent as one cookie-free Umami event when the player presses Send. On for CrazyGames, itch.io and Game Jolt; off on Y8, Playhop and strict Poki.
 - **`web-game-pack` CLI**: Async SDK injection, portal-specific analytics, CrazyGames download/file limits and a fail-closed static URL audit for Y8 and strict Poki builds.
+- **`@icodewoods/web-game-kit/layout-gate`**: the shared layout and regression gate (Studio HQ D-021) for Playwright: a screens × languages × sizes matrix runner, generic DOM checks, a canvas-label probe, a world-box hook, a ratcheting baseline and screenshot comparison.
 - **`web-game-stress` CLI**: Reusable muted, headless WebKit iPhone Safari / WeChat stress runner; install Playwright in the consuming game, not in this zero-runtime-dependency kit.
 
 Poki and Playhop adapters remain available for compatibility, but are **not default targets**. Poki access was declined (Studio HQ D-002); Playhop is out of scope (D-009).
@@ -15,7 +16,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.4.0
+npm install github:iCodeWoodsGames/web-game-kit#v1.5.0
 ```
 
 ## Quickstart
@@ -148,23 +149,61 @@ if (sender.enabled) {
 - **Y8**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
 
+## Upgrade from v1.4.0
+
+Install the v1.5.0 tag. Nothing changes until the game adopts `/layout-gate` (above); a game with its own copy of mini-mart-rush's `scripts/layout-checks.mjs` can switch to the kit's and keep its baseline file, whose keys are unchanged.
+
 ## Upgrade from v1.3.1
 
-Install the v1.4.0 tag. Nothing changes until the game adds the feedback form above; existing `FeedbackStrings` are unchanged (the form labels are a separate `FEEDBACK_FORM_STRINGS`).
+Install the v1.5.0 tag. Nothing changes until the game adds the feedback form above; existing `FeedbackStrings` are unchanged (the form labels are a separate `FEEDBACK_FORM_STRINGS`).
 
 ## Upgrade from v1.3.0
 
-Install the v1.4.0 tag. The Y8/Poki URL audit now accepts W3C namespace identifiers, so a React game's vendor chunk passes it without a rewrite; other URLs (for example React's `https://react.dev/errors/` decoder link) still fail and must be stripped from the sanitized bundle.
+Install the v1.5.0 tag. The Y8/Poki URL audit now accepts W3C namespace identifiers, so a React game's vendor chunk passes it without a rewrite; other URLs (for example React's `https://react.dev/errors/` decoder link) still fail and must be stripped from the sanitized bundle.
 
 ## Upgrade from v1.2.0
 
-Install the v1.4.0 tag. A game that raced `portal.init()` against its own boot ceiling on Y8 can drop that workaround: move its late-ready handling into the `onLateSdkReady` hook. Leave `sdkLoadTimeoutMs` at its default unless the game's own boot ceiling is shorter.
+Install the v1.5.0 tag. A game that raced `portal.init()` against its own boot ceiling on Y8 can drop that workaround: move its late-ready handling into the `onLateSdkReady` hook. Leave `sdkLoadTimeoutMs` at its default unless the game's own boot ceiling is shorter.
 
 ## Upgrade from v1.1.x
 
-Install the v1.4.0 tag, update `portal.config.json` to the four launch targets above, obtain the game's Y8 IDs, and rebuild with `npm run pack:portals`. Commit both dependency manifests. Remove Poki-only post-pack assumptions (for example scripts that unconditionally open a Poki ZIP), and do not upload old ZIPs left in `dist-portals`.
+Install the v1.5.0 tag, update `portal.config.json` to the four launch targets above, obtain the game's Y8 IDs, and rebuild with `npm run pack:portals`. Commit both dependency manifests. Remove Poki-only post-pack assumptions (for example scripts that unconditionally open a Poki ZIP), and do not upload old ZIPs left in `dist-portals`.
 
 Use the bridge and feedback helpers instead of local target unions or hardcoded portal checks: Y8 has no outbound links, Game Jolt does; neither supports IAP. Game Jolt's actual game frame is often `cdn-files.gamejolt.net` or `serve.gamejolt.net`, so an analytics host allow-list needs `*.gamejolt.net`. Run the game's full gate and packed-build smoke tests; these kit changes do not replace first-submission or real-device approval.
+
+## Layout gate (`/layout-gate`)
+
+Playwright comes from the game (`devDependencies`), as for the stress runner. The game writes one script (model: `mini-mart-rush/scripts/layout-audit.mjs`) that says how to reach each screen; the kit does the rest:
+
+```js
+import { chromium } from 'playwright';
+import { LAYOUT_SIZES, compareWithBaseline, parseShard, readBaseline, runLayoutMatrix, readCanvasLabels,
+  readWorldBoxes, checkWorldBoxes, writeBaseline, violationKey } from '@icodewoods/web-game-kit/layout-gate';
+
+const browser = await chromium.launch({ headless: true, args: ['--mute-audio'] });
+const run = await runLayoutMatrix({
+  browser, url: 'http://127.0.0.1:4173/?e2e=1', sizes: LAYOUT_SIZES, saves: ['early', 'late'],
+  langs: ['en', 'zh', 'ru', 'es', 'pt'], shard: parseShard(process.env.SHARD), jobs: 3,
+  screens: [{ id: 'settings', open: (page) => page.click('[data-action="open-settings"]').then(() => true) }],
+  prepare: (page, job) => seedSave(page, job.save), setLang, reset: closeEveryDialog,
+  auditOptions: { modalSel: '.modal-slot:has(.backdrop)', ignoreSel: '.backdrop', toastSel: '.toast-layer > *' },
+  audit: async (page, job) => [...await readCanvasLabels(page),
+    ...checkWorldBoxes(await readWorldBoxes(page), job.size)],
+  screenshotDir: 'test-results/layout',
+});
+await browser.close();
+const baseline = readBaseline('tests/layout-baseline.json');
+const { fresh, stale, next } = compareWithBaseline(run.violations, baseline.known, run.covered);
+if (process.argv.includes('--update-baseline')) writeBaseline('tests/layout-baseline.json', baseline, next);
+else if (fresh.length) { for (const v of fresh) console.error(violationKey(v), v.detail); process.exit(1); }
+```
+
+- **Sizes**: `LAYOUT_SIZES` holds three phones, three short landscapes, a tablet and two desktops; touch sizes also check 44 px tap targets (a negative-inset `::after` hit area counts).
+- **DOM checks** (`auditPage`): `text-clipped`, `text-overflow`, `offscreen`, `overlap`, `covered` (at the element's centre, and toasts when `toastSel` is set), `tap-small`. Finite animations are finished first. With `modalSel`, only the open dialog's controls are checked. Exclude click-outside backdrops with `ignoreSel`, and close dialogs with their close buttons, not Escape (Studio HQ L-0078).
+- **Canvas**: `runLayoutMatrix` installs the `fillText` probe in every page; `readCanvasLabels` reports labels squeezed below `minRatio` (default 0.85) to fit a `maxWidth`. **World-box hook**: under `?e2e=1` the game exposes `window.__LAYOUT_BOXES__()` returning what it drew as screen-space boxes `{ id, x, y, w, h, group?, onScreen? }` (drawn bounds at the drawn position, L-0088); `checkWorldBoxes` reports `world-overlap` across groups and `world-offscreen` for `onScreen` boxes, with `allow` for pairs meant to overlap.
+- **Baseline**: a violation that is not in the baseline fails; a listed one that no longer occurs is reported as `stale` so the next commit drops it. The baseline only shrinks. `run.covered` keeps other shards' entries when a shard rewrites it.
+- **Screenshots**: `checkScreenshot({ diffPage, png, name, baseDir, outDir })` compares a dialog's PNG with its baseline in a blank browser page (no image library). A channel change above `tolerance` (32) marks a pixel; above `maxChanged` (0.2 %) of the pixels it fails and writes `-actual` and `-diff` images. Hide the canvas while capturing dialogs so the running world cannot flake the pixels.
+- The in-page halves (`bin/layout-page.mjs`) run only in a browser; `npm run e2e:layout` checks them against `tests/fixtures/layout.html` in headless Chromium (CI job `layout-e2e`).
 
 ## Mobile stress runner
 

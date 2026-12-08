@@ -1,6 +1,6 @@
 {
   "name": "@icodewoods/web-game-kit",
-  "version": "1.4.0",
+  "version": "1.5.0",
   "description": "Zero-dependency web-game SDK for CrazyGames, itch.io, Y8 and Game Jolt: portal bridge, privacy-safe analytics, feedback, ZIP packaging and mobile stress tools.",
   "license": "MIT",
   "type": "module",
@@ -27,7 +27,8 @@
       "types": "./dist/feedback-send.d.ts",
       "import": "./dist/feedback-send.js"
     },
-    "./mobile-stress": "./bin/mobile-stress.mjs"
+    "./mobile-stress": "./bin/mobile-stress.mjs",
+    "./layout-gate": "./bin/layout-gate.mjs"
   },
   "bin": {
     "web-game-pack": "./bin/pack-portals.mjs",
@@ -44,7 +45,8 @@
     "build": "tsc -p tsconfig.json",
     "test": "npm run build && node --import ./scripts/ts-resolve.mjs --test tests/*.test.ts",
     "test:coverage": "node scripts/unit-coverage.mjs",
-    "check": "npm run typecheck && npm run build && node scripts/unit-coverage.mjs --check"
+    "check": "npm run typecheck && npm run build && node scripts/unit-coverage.mjs --check",
+    "e2e:layout": "node scripts/layout-e2e.mjs"
   },
   "engines": {
     "node": ">=18.0.0"
