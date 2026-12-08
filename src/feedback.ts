@@ -125,6 +125,105 @@ export function getFeedbackStrings(lang: string): FeedbackStrings {
   return FEEDBACK_STRINGS[lang as KitLang] ?? FEEDBACK_STRINGS.en;
 }
 
+/** Labels for the in-game "type and Send" form (`@icodewoods/web-game-kit/feedback-send`). */
+export interface FeedbackFormStrings {
+  formLead: string;
+  kindBug: string;
+  kindIdea: string;
+  kindPraise: string;
+  placeholder: string;
+  noPersonalData: string;
+  sendBtn: string;
+  sending: string;
+  sent: string;
+  failed: string;
+  empty: string;
+  cooldown: string;
+  sessionLimit: string;
+}
+
+export const FEEDBACK_FORM_STRINGS: Record<KitLang, FeedbackFormStrings> = {
+  en: {
+    formLead: 'Or send us a short note right here:',
+    kindBug: 'Bug',
+    kindIdea: 'Idea',
+    kindPraise: 'Praise',
+    placeholder: 'What happened, or what would you like?',
+    noPersonalData: 'Please no names, e-mails or other personal data. Sent only when you press Send.',
+    sendBtn: 'Send',
+    sending: 'Sending…',
+    sent: 'Thanks! We read every message.',
+    failed: 'Could not send. Please copy the slip instead.',
+    empty: 'Type a message first.',
+    cooldown: 'Please wait a minute before sending again.',
+    sessionLimit: 'Message limit reached for this session.',
+  },
+  zh: {
+    formLead: '也可以在这里直接给我们留言：',
+    kindBug: 'Bug',
+    kindIdea: '建议',
+    kindPraise: '夸夸',
+    placeholder: '遇到了什么问题，或者希望加点什么？',
+    noPersonalData: '请勿填写姓名、邮箱等个人信息。只有点「发送」才会发出。',
+    sendBtn: '发送',
+    sending: '发送中…',
+    sent: '谢谢！每条留言我们都会看。',
+    failed: '发送失败，请改用复制诊断信息。',
+    empty: '请先写几句话。',
+    cooldown: '请稍等一分钟再发。',
+    sessionLimit: '本次游戏的留言次数已用完。',
+  },
+  ru: {
+    formLead: 'Или напишите нам прямо здесь:',
+    kindBug: 'Баг',
+    kindIdea: 'Идея',
+    kindPraise: 'Похвала',
+    placeholder: 'Что случилось или чего не хватает?',
+    noPersonalData: 'Без имён, почты и других личных данных. Отправится только по кнопке.',
+    sendBtn: 'Отправить',
+    sending: 'Отправка…',
+    sent: 'Спасибо! Мы читаем каждое сообщение.',
+    failed: 'Не удалось отправить. Скопируйте сводку.',
+    empty: 'Сначала напишите сообщение.',
+    cooldown: 'Подождите минуту перед новой отправкой.',
+    sessionLimit: 'Лимит сообщений на эту сессию исчерпан.',
+  },
+  es: {
+    formLead: 'O envíanos una nota aquí mismo:',
+    kindBug: 'Error',
+    kindIdea: 'Idea',
+    kindPraise: 'Elogio',
+    placeholder: '¿Qué pasó o qué te gustaría?',
+    noPersonalData: 'Sin nombres, correos ni datos personales. Solo se envía al pulsar Enviar.',
+    sendBtn: 'Enviar',
+    sending: 'Enviando…',
+    sent: '¡Gracias! Leemos cada mensaje.',
+    failed: 'No se pudo enviar. Copia el resumen.',
+    empty: 'Escribe un mensaje primero.',
+    cooldown: 'Espera un minuto antes de enviar otro.',
+    sessionLimit: 'Límite de mensajes de esta sesión alcanzado.',
+  },
+  pt: {
+    formLead: 'Ou envie uma nota aqui mesmo:',
+    kindBug: 'Bug',
+    kindIdea: 'Ideia',
+    kindPraise: 'Elogio',
+    placeholder: 'O que aconteceu ou o que você gostaria?',
+    noPersonalData: 'Sem nomes, e-mails ou dados pessoais. Só é enviado ao tocar em Enviar.',
+    sendBtn: 'Enviar',
+    sending: 'Enviando…',
+    sent: 'Obrigado! Lemos cada mensagem.',
+    failed: 'Não foi possível enviar. Copie o resumo.',
+    empty: 'Escreva uma mensagem primeiro.',
+    cooldown: 'Aguarde um minuto para enviar de novo.',
+    sessionLimit: 'Limite de mensagens desta sessão atingido.',
+  },
+};
+
+export function getFeedbackFormStrings(lang: string): FeedbackFormStrings {
+  return FEEDBACK_FORM_STRINGS[lang as KitLang] ?? FEEDBACK_FORM_STRINGS.en;
+}
+
 /** Strictly disables outbound links on Y8 and ad portals. */
 export function supportsExternalLinks(target: PortalTarget, provider: PortalProvider): boolean {
   if (provider !== 'standalone') return false;

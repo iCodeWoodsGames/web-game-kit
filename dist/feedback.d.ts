@@ -22,6 +22,24 @@ export interface FeedbackStrings {
 }
 export declare const FEEDBACK_STRINGS: Record<KitLang, FeedbackStrings>;
 export declare function getFeedbackStrings(lang: string): FeedbackStrings;
+/** Labels for the in-game "type and Send" form (`@icodewoods/web-game-kit/feedback-send`). */
+export interface FeedbackFormStrings {
+    formLead: string;
+    kindBug: string;
+    kindIdea: string;
+    kindPraise: string;
+    placeholder: string;
+    noPersonalData: string;
+    sendBtn: string;
+    sending: string;
+    sent: string;
+    failed: string;
+    empty: string;
+    cooldown: string;
+    sessionLimit: string;
+}
+export declare const FEEDBACK_FORM_STRINGS: Record<KitLang, FeedbackFormStrings>;
+export declare function getFeedbackFormStrings(lang: string): FeedbackFormStrings;
 /** Strictly disables outbound links on Y8 and ad portals. */
 export declare function supportsExternalLinks(target: PortalTarget, provider: PortalProvider): boolean;
 export declare function detectBrowserOs(ua?: string, touchPoints?: number): string;

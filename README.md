@@ -6,6 +6,7 @@ Zero-dependency commercial HTML5 web-game SDK shared across **iCodeWoodsGames** 
 - **`@icodewoods/web-game-kit/portal`**: **CrazyGames SDK v3**, **Y8 minimal SDK v2**, ad-free **itch.io / Game Jolt**, iframe-safe storage and outbound-link gates. Async SDK loading is bounded by the init timeout. CrazyGames and Y8 pace ads themselves; skipped Y8 breaks never pause the game and only `adViewed` can grant a reward.
 - **`@icodewoods/web-game-kit/analytics`**: Privacy-safe per-portal analytics, persisted player opt-out, optional production-host allow-list and a local recent-error buffer. CrazyGames, itch.io and Game Jolt can use GameAnalytics; Y8 sends no third-party telemetry.
 - **`@icodewoods/web-game-kit/feedback`**: 5-language (`EN / 中文 / RU / ES / PT-BR`) diagnostic slips. Y8 and ad portals are copy-only; itch.io and Game Jolt allow GitHub/email feedback.
+- **`@icodewoods/web-game-kit/feedback-send`**: one-tap in-game notes (bug, idea or praise, up to 300 characters) sent as one cookie-free Umami event when the player presses Send. On for CrazyGames, itch.io and Game Jolt; off on Y8, Playhop and strict Poki.
 - **`web-game-pack` CLI**: Async SDK injection, portal-specific analytics, CrazyGames download/file limits and a fail-closed static URL audit for Y8 and strict Poki builds.
 - **`web-game-stress` CLI**: Reusable muted, headless WebKit iPhone Safari / WeChat stress runner; install Playwright in the consuming game, not in this zero-runtime-dependency kit.
 
@@ -14,7 +15,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.3.1
+npm install github:iCodeWoodsGames/web-game-kit#v1.4.0
 ```
 
 ## Quickstart
@@ -116,17 +117,52 @@ settingsCheckbox.onchange = () => analytics.setEnabled(settingsCheckbox.checked)
 
 Disabling persists per game, drops queued events and aborts in-flight GameAnalytics requests. Enabling starts a new session using the last `init()` parameters. Requests already received by the server cannot be recalled. If storage is blocked, the choice lasts for the current instance only. The local diagnostic error buffer remains usable while telemetry is off. Host matching is exact or `*.subdomain`; wildcard entries do not include the apex.
 
+## In-game feedback form (`/feedback-send`)
+
+The kit draws no dialog; add a short form to the game's own 🐞 dialog, under the diagnostic slip:
+
+```ts
+import { getFeedbackFormStrings } from '@icodewoods/web-game-kit/feedback';
+import { createFeedbackSender, FEEDBACK_MAX_CHARS } from '@icodewoods/web-game-kit/feedback-send';
+
+const sender = createFeedbackSender({
+  gameId: 'my-game', // the Studio HQ product id
+  version: window.__APP_VERSION__ ?? '1.0.0',
+  target: portal.getTarget(),
+  provider: portal.provider,
+  enabled: !isAutomatedRun, // e.g. false under ?e2e=1
+});
+const t = getFeedbackFormStrings(lang);
+if (sender.enabled) {
+  // <textarea maxlength={FEEDBACK_MAX_CHARS} placeholder={t.placeholder}>, a bug / idea / praise choice,
+  // the visible t.noPersonalData line and a t.sendBtn button.
+  const res = await sender.send({ kind, message: textarea.value, locale: lang });
+  status.textContent = res.ok ? t.sent : { empty: t.empty, cooldown: t.cooldown, 'session-limit': t.sessionLimit }[res.reason] ?? t.failed;
+}
+```
+
+- **Where**: CrazyGames, itch.io and Game Jolt send; Y8, Playhop, strict Poki and local `dev` builds (unless `allowDev`) do not. When `sender.enabled` is false, show only the copy-only slip; on itch.io and Game Jolt keep the GitHub and e-mail links as a second option.
+- **What**: event `feedback` in the studio's shared Umami website (`STUDIO_UMAMI_WEBSITE_ID`, Studio HQ L-0090) with `kind`, `message`, `game`, `version`, `locale`, `screen` (viewport) and `portal`. No cookies, no stored ID, no page view. The message is trimmed to 300 characters, control characters are dropped, and links and e-mail-like strings become `[link]` / `[email]`.
+- **Limits**: one message a minute and five per page load; a failed send gives its slot back, and a second Send while one is in flight is refused (`busy`).
+- **Privacy text**: say that a typed message is sent only when the player presses Send, and name Umami.
+- **Y8**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
+- **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
+
+## Upgrade from v1.3.1
+
+Install the v1.4.0 tag. Nothing changes until the game adds the feedback form above; existing `FeedbackStrings` are unchanged (the form labels are a separate `FEEDBACK_FORM_STRINGS`).
+
 ## Upgrade from v1.3.0
 
-Install the v1.3.1 tag. The Y8/Poki URL audit now accepts W3C namespace identifiers, so a React game's vendor chunk passes it without a rewrite; other URLs (for example React's `https://react.dev/errors/` decoder link) still fail and must be stripped from the sanitized bundle.
+Install the v1.4.0 tag. The Y8/Poki URL audit now accepts W3C namespace identifiers, so a React game's vendor chunk passes it without a rewrite; other URLs (for example React's `https://react.dev/errors/` decoder link) still fail and must be stripped from the sanitized bundle.
 
 ## Upgrade from v1.2.0
 
-Install the v1.3.1 tag. A game that raced `portal.init()` against its own boot ceiling on Y8 can drop that workaround: move its late-ready handling into the `onLateSdkReady` hook. Leave `sdkLoadTimeoutMs` at its default unless the game's own boot ceiling is shorter.
+Install the v1.4.0 tag. A game that raced `portal.init()` against its own boot ceiling on Y8 can drop that workaround: move its late-ready handling into the `onLateSdkReady` hook. Leave `sdkLoadTimeoutMs` at its default unless the game's own boot ceiling is shorter.
 
 ## Upgrade from v1.1.x
 
-Install the v1.3.1 tag, update `portal.config.json` to the four launch targets above, obtain the game's Y8 IDs, and rebuild with `npm run pack:portals`. Commit both dependency manifests. Remove Poki-only post-pack assumptions (for example scripts that unconditionally open a Poki ZIP), and do not upload old ZIPs left in `dist-portals`.
+Install the v1.4.0 tag, update `portal.config.json` to the four launch targets above, obtain the game's Y8 IDs, and rebuild with `npm run pack:portals`. Commit both dependency manifests. Remove Poki-only post-pack assumptions (for example scripts that unconditionally open a Poki ZIP), and do not upload old ZIPs left in `dist-portals`.
 
 Use the bridge and feedback helpers instead of local target unions or hardcoded portal checks: Y8 has no outbound links, Game Jolt does; neither supports IAP. Game Jolt's actual game frame is often `cdn-files.gamejolt.net` or `serve.gamejolt.net`, so an analytics host allow-list needs `*.gamejolt.net`. Run the game's full gate and packed-build smoke tests; these kit changes do not replace first-submission or real-device approval.
 

@@ -1,6 +1,6 @@
 {
   "name": "@icodewoods/web-game-kit",
-  "version": "1.3.1",
+  "version": "1.4.0",
   "description": "Zero-dependency web-game SDK for CrazyGames, itch.io, Y8 and Game Jolt: portal bridge, privacy-safe analytics, feedback, ZIP packaging and mobile stress tools.",
   "license": "MIT",
   "type": "module",
@@ -22,6 +22,10 @@
     "./feedback": {
       "types": "./dist/feedback.d.ts",
       "import": "./dist/feedback.js"
+    },
+    "./feedback-send": {
+      "types": "./dist/feedback-send.d.ts",
+      "import": "./dist/feedback-send.js"
     },
     "./mobile-stress": "./bin/mobile-stress.mjs"
   },
