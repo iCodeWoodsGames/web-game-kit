@@ -93,15 +93,44 @@ export function parseArgs(argv) {
   return options;
 }
 
+/** itch.io answers `extracting` for a few minutes after a `butler push`; poll this often, this many times. */
+export const ITCH_EXTRACT_POLL = { intervalMs: 10000, attempts: 30 };
+
+const ITCH_FRAME = /src="(https:\/\/[^"]+\.itch\.zone\/html\/[^"]+)"/;
+const itchFrame = (html) => html.replaceAll('&quot;', '"').replaceAll('&amp;', '&').match(ITCH_FRAME)?.[1];
+
+/**
+ * A click-to-launch page ("Run game") has no iframe: `init_HtmlEmbed(…, {"load_url": …})` fetches JSON whose
+ * `html` carries it. The signed load_url never appears in messages.
+ */
+async function itchLoadUrlFrame(page, loadUrl, fetchText, sleep, poll) {
+  for (let attempt = 1; attempt <= poll.attempts; attempt += 1) {
+    if (attempt > 1) await sleep(poll.intervalMs);
+    let reply;
+    try {
+      reply = JSON.parse(await fetchText(loadUrl));
+    } catch (error) {
+      if (!(error instanceof SyntaxError)) throw error;
+      throw new Error(`itch.io click-to-launch reply for ${page} is not JSON`);
+    }
+    const frame = typeof reply?.html === 'string' ? itchFrame(reply.html) : undefined;
+    if (frame) return frame;
+    if (reply?.status !== 'extracting') throw new Error(`no itch.zone game frame in the click-to-launch reply for ${page} (status ${reply?.status ?? 'missing'})`);
+  }
+  throw new Error(`itch.io was still extracting the upload for ${page} after ${(poll.attempts * poll.intervalMs) / 1000} s`);
+}
+
 /** itch.io pages embed the game in an itch.zone iframe; open that frame top-level so the bootstrap reaches it. */
-export async function resolveGameUrl(url, fetchText) {
+export async function resolveGameUrl(url, fetchText, sleep = delay, poll = ITCH_EXTRACT_POLL) {
   const parsed = new URL(url);
   let game = parsed;
   if (parsed.hostname.endsWith('.itch.io')) {
-    const html = (await fetchText(url)).replaceAll('&quot;', '"').replaceAll('&amp;', '&');
-    const match = html.match(/src="(https:\/\/[^"]+\.itch\.zone\/html\/[^"]+)"/);
-    if (!match) throw new Error(`no itch.zone game frame found on ${url}`);
-    game = new URL(match[1]);
+    const html = await fetchText(url);
+    let frame = itchFrame(html);
+    const loadUrl = frame ? undefined : html.match(/"load_url":"([^"]+)"/)?.[1];
+    if (loadUrl) frame = await itchLoadUrlFrame(url, JSON.parse(`"${loadUrl}"`), fetchText, sleep, poll);
+    if (!frame) throw new Error(`no itch.zone game frame found on ${url}`);
+    game = new URL(frame);
   }
   // e2e=1 keeps the run out of analytics and exposes a game's test hook (web-game playbook).
   game.searchParams.set('e2e', '1');
@@ -194,7 +223,7 @@ export async function runIosSmoke(options, overrides = {}) {
   let sampler = Promise.resolve();
   const fail = (message) => report.failures.push(message);
   try {
-    report.gameUrl = await resolveGameUrl(options.url, fetchText);
+    report.gameUrl = await resolveGameUrl(options.url, fetchText, sleep);
     const runtime = pickRuntime(JSON.parse(await exec('xcrun', ['simctl', 'list', '-j', 'runtimes'])));
     udid = (await exec('xcrun', ['simctl', 'create', `${DEVICE_NAME} ${process.pid}`, DEVICE_TYPE, runtime.identifier])).trim();
     report.device = { udid, type: 'iPhone 16e', ios: runtime.version };

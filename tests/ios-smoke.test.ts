@@ -47,6 +47,39 @@ test('itch.io pages resolve to their game frame; every URL gets e2e=1', async ()
   await assert.rejects(resolveGameUrl('https://studio.itch.io/game', async () => '<img src="https://img.itch.zone/a.png">'), /no itch.zone game frame/);
 });
 
+test('click-to-launch itch.io pages resolve through load_url, waiting out a bounded extraction', async () => {
+  const page = 'https://studio.itch.io/game';
+  const launcher = `<script>init_HtmlEmbed('#html_embed_9', {"load_url":"https:\\/\\/studio.itch.io\\/game\\/html_url\\/9?sig=s\\u0026x=1","width":1280});</script>`;
+  const replies = (...bodies: string[]) => {
+    const urls: string[] = [];
+    return { urls, fetchText: async (url: string) => (urls.push(url), url === page ? launcher : bodies.shift() ?? assert.fail('extra fetch')) };
+  };
+  const ready = JSON.stringify({ html: `<div data-iframe="${ITCH.slice(ITCH.indexOf('&lt;'), ITCH.indexOf('&gt;') + 4)}"></div>`, status: 'complete' });
+  const extracting = JSON.stringify({ status: 'extracting' });
+  const sleeps: number[] = [];
+  const sleep = async (ms: number) => { sleeps.push(ms); };
+  const poll = { intervalMs: 7, attempts: 3 };
+
+  const done = replies(extracting, extracting, ready);
+  assert.equal(await resolveGameUrl(page, done.fetchText, sleep, poll), 'https://html-classic.itch.zone/html/1-2/index.html?v=3&x=1&e2e=1');
+  assert.deepEqual(done.urls.slice(1), Array(3).fill('https://studio.itch.io/game/html_url/9?sig=s&x=1'));
+  assert.deepEqual(sleeps, [7, 7]);
+
+  await assert.rejects(resolveGameUrl(page, replies(extracting, extracting, extracting).fetchText, sleep, poll), (error: Error) => {
+    assert.equal(error.message, 'itch.io was still extracting the upload for https://studio.itch.io/game after 0.021 s');
+    return true;
+  });
+  await assert.rejects(resolveGameUrl(page, replies(JSON.stringify({ status: 'error', html: '<p>gone</p>' })).fetchText, sleep, poll), /no itch.zone game frame in the click-to-launch reply for https:\/\/studio.itch.io\/game \(status error\)$/);
+  await assert.rejects(resolveGameUrl(page, replies('null').fetchText, sleep, poll), /\(status missing\)$/);
+  await assert.rejects(resolveGameUrl(page, replies('<html>502</html>').fetchText, sleep, poll), (error: Error) => {
+    assert.equal(error.message, 'itch.io click-to-launch reply for https://studio.itch.io/game is not JSON');
+    assert.doesNotMatch(error.message, /sig=/);
+    return true;
+  });
+  await assert.rejects(resolveGameUrl(page, async (url) => { if (url === page) return launcher; throw new Error('offline'); }, sleep, poll), /^Error: offline$/);
+  assert.equal(sleeps.length, 4);
+});
+
 test('the newest available iOS runtime is picked', () => {
   assert.equal(pickRuntime(RUNTIMES).identifier, 'ios-27-10');
   assert.throws(() => pickRuntime({ runtimes: [] }), /no available iOS simulator runtime/);

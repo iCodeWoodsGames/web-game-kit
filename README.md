@@ -161,6 +161,10 @@ if (sender.enabled) {
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
 
+## Upgrade from v1.7.0
+
+Install the v1.7.1 tag. `web-game-ios-smoke` now also resolves click-to-launch itch.io pages (web-game-kit#8): pass the itch.io page URL, not a hand-resolved `itch.zone` one.
+
 ## Upgrade from v1.6.0
 
 Additive: the `web-game-ios-smoke` CLI (below). Nothing to change in a game; add an `ios-smoke-scenario.mjs` to run it with real gameplay.
@@ -256,7 +260,7 @@ web-game-ios-smoke --url https://icodewoods.itch.io/fate-legion \
 ```
 
 - Creates its own `StudioHQ Smoke iPhone <pid>` (iPhone 16e, 390×844 @3×, newest iOS runtime), boots it headless, and shuts it down and deletes it at the end; booted simulators of other sessions are never touched.
-- An itch.io page URL resolves to its `itch.zone` game frame, opened top-level; every URL gets `e2e=1` (no analytics, the game's test hook).
+- An itch.io page URL resolves to its `itch.zone` game frame, opened top-level, whether the page inlines the frame or launches it on click ("Run game": the frame comes from the page's `load_url`, and while itch.io still says `extracting` after a `butler push` the run polls every 10 s for up to 5 minutes, then fails); every URL gets `e2e=1` (no analytics, the game's test hook).
 - Two profiles: **iPhone Safari**, then **WeChat** (the `MicroMessenger` user agent, and WeChat's large font emulated as `-webkit-text-size-adjust: 150%`; the report records the effective value per profile, and a page that pins it with `!important`, as WeChat advises, stays unscaled there too). Per profile: load with a bootstrap that routes every `AudioContext` into a zero-gain sink and mutes media (the first load is silent anyway, as Mobile Safari plays nothing before a gesture; the run stops if muting fails), play the scenario, check that every audio context reached `running`, that no button, link, input or canvas sticks out sideways or cuts its text off (overflow hidden or clip; vertical overflow is allowed: pages scroll), reload, check the save survived, and fail on any page error or unhandled rejection. Screenshots of each step go to `--out`, with `report.json`.
 - **Memory instead of Jetsam**: the simulator does not enforce Jetsam, so the run samples `phys_footprint` and its peak (`footprint -p`, the figure Jetsam acts on) of this simulator's own `WebKit.WebContent` and `WebKit.GPU` every second and fails above the budget: 1,024 MB WebContent and 512 MB GPU by default (`--webcontent-mb`, `--gpu-mb`). Apple publishes no WebContent limit; WebKit starts strict memory relief at 65 % of the process limit on iOS (`WTF/MemoryPressureHandler.cpp`), and these budgets keep a game far below what any 4 GB+ iPhone allows.
 - Scenario modules default-export `async (page, { profile }) => {}` and may export `afterReload(page, { profile })` returning true when the save survived (default: every `localStorage` key from before the reload is still there, and there was at least one). `page.evaluate(fn | string, arg, { gesture })`, `page.click(selector)`, `page.waitFor(fn | string, arg, { timeoutMs })`, `page.screenshot(name)` and `page.sleep(ms)`; `click` and `{ gesture: true }` run inside an emulated user gesture, which unlocks audio exactly like a tap. Without `--scenario` it taps the centre once.
