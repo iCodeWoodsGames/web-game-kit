@@ -10,6 +10,7 @@ Zero-dependency commercial HTML5 web-game SDK shared across **iCodeWoodsGames** 
 - **`web-game-pack` CLI**: SDK injection, portal-specific analytics, CrazyGames download/file limits and a fail-closed static URL audit for Y8, GamePix and strict Poki builds.
 - **`@icodewoods/web-game-kit/layout-gate`**: the shared layout and regression gate (Studio HQ D-021) for Playwright: a screens × languages × sizes matrix runner, generic DOM checks, a canvas-label probe, a world-box hook, a ratcheting baseline and screenshot comparison.
 - **`web-game-stress` CLI**: Reusable muted, headless WebKit iPhone Safari / WeChat stress runner; install Playwright in the consuming game, not in this zero-runtime-dependency kit.
+- **`web-game-ios-smoke` CLI**: Unattended, muted smoke in real Mobile Safari on a dedicated iOS Simulator, with a WeChat profile and a memory budget; replaces the owner's real-iPhone smoke. Needs only Xcode, no Playwright.
 
 Poki and Playhop adapters remain available for compatibility, but are **not default targets**. Poki access was declined (Studio HQ D-002); Playhop is out of scope (D-009).
 
@@ -160,6 +161,10 @@ if (sender.enabled) {
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
 
+## Upgrade from v1.6.0
+
+Additive: the `web-game-ios-smoke` CLI (below). Nothing to change in a game; add an `ios-smoke-scenario.mjs` to run it with real gameplay.
+
 ## Upgrade from v1.5.0
 
 Install the v1.6.0 tag. Nothing changes for the four default targets. To ship on GamePix, add `"gamepix"` to `portal.config.json` → `portals`, point `portalDistDirs.gamepix` at the sanitized no-links/no-telemetry bundle, call `setLoadingProgress()` while loading if the game has a boot loader, and make sure `onAdPause` pauses and mutes (see GamePix above). Keep the game's own Umami funnel silent on `gamepix` like on `y8`. Then test the ZIP in GamePix's Testing Toolkit on my.gamepix.com before submitting.
@@ -239,7 +244,23 @@ web-game-stress --url http://127.0.0.1:4173 \
 
 The runner uses headless WebKit, a silent WebAudio gain sink and muted media, blocks common telemetry endpoints, and forces `e2e=1` (removing `testAnalytics`). It runs iPhone Safari and WeChat profiles at DPR 3, rotating between `390x844` and `844x390`. Defaults: three loops, 100 center taps per orientation (`--loops` / `--taps` override). Limits are checked after navigation, rotation, scenario and each tap: 2,000 DOM elements, 100 images, eight canvases and three toasts. Page errors, console errors and limit violations fail the run and produce a JSON report. Use `import { runMobileStress } from '@icodewoods/web-game-kit/mobile-stress'` for custom limits and toast selectors; the CLI intentionally keeps only the common options.
 
-A game-specific scenario must exercise full gameplay loops and meaningful transitions; random center taps alone are not acceptance evidence. The runner does **not** measure dirty IOSurface VRAM or enforce iOS Jetsam. Before a game's first launch, independently measure the studio's VRAM budget and perform the required real-iPhone Safari / WeChat smoke test.
+A game-specific scenario must exercise full gameplay loops and meaningful transitions; random center taps alone are not acceptance evidence. The runner does **not** measure dirty IOSurface VRAM or enforce iOS Jetsam. Before a game's first launch, independently measure the studio's VRAM budget and run the [iOS smoke](#ios-smoke-web-game-ios-smoke) on the live page.
+
+## iOS smoke (`web-game-ios-smoke`)
+
+Runs the live game in **real Mobile Safari** on an iOS Simulator, unattended and muted; it replaces the owner's real-iPhone Safari and WeChat smoke (web-game-kit#7). Needs Xcode with an iOS runtime on macOS; no Playwright, no `safaridriver --enable` and no Safari "Remote Automation" switch: it talks to the simulator's own Web Inspector socket.
+
+```sh
+web-game-ios-smoke --url https://icodewoods.itch.io/fate-legion \
+  --scenario ./ios-smoke-scenario.mjs --out test-results/ios-smoke
+```
+
+- Creates its own `StudioHQ Smoke iPhone <pid>` (iPhone 16e, 390×844 @3×, newest iOS runtime), boots it headless, and shuts it down and deletes it at the end; booted simulators of other sessions are never touched.
+- An itch.io page URL resolves to its `itch.zone` game frame, opened top-level; every URL gets `e2e=1` (no analytics, the game's test hook).
+- Two profiles: **iPhone Safari**, then **WeChat** (the `MicroMessenger` user agent, and WeChat's large font emulated as `-webkit-text-size-adjust: 150%`; the report records the effective value per profile, and a page that pins it with `!important`, as WeChat advises, stays unscaled there too). Per profile: load with a bootstrap that routes every `AudioContext` into a zero-gain sink and mutes media (the first load is silent anyway, as Mobile Safari plays nothing before a gesture; the run stops if muting fails), play the scenario, check that every audio context reached `running`, that no button, link, input or canvas sticks out sideways or clips its text horizontally (vertical overflow is allowed: pages scroll), reload, check the save survived, and fail on any page error or unhandled rejection. Screenshots of each step go to `--out`, with `report.json`.
+- **Memory instead of Jetsam**: the simulator does not enforce Jetsam, so the run samples `phys_footprint` and its peak (`footprint -p`, the figure Jetsam acts on) of this simulator's own `WebKit.WebContent` and `WebKit.GPU` every second and fails above the budget: 1,024 MB WebContent and 512 MB GPU by default (`--webcontent-mb`, `--gpu-mb`). Apple publishes no WebContent limit; WebKit starts strict memory relief at 65 % of the process limit on iOS (`WTF/MemoryPressureHandler.cpp`), and these budgets keep a game far below what any 4 GB+ iPhone allows.
+- Scenario modules default-export `async (page, { profile }) => {}` and may export `afterReload(page, { profile })` returning true when the save survived (default: every `localStorage` key from before the reload is still there, and there was at least one). `page.evaluate(fn | string, arg, { gesture })`, `page.click(selector)`, `page.waitFor(fn | string, arg, { timeoutMs })`, `page.screenshot(name)` and `page.sleep(ms)`; `click` and `{ gesture: true }` run inside an emulated user gesture, which unlocks audio exactly like a tap. Without `--scenario` it taps the centre once.
+- **Not covered**: WeChat itself (its JS bridge, back button, storage partitioning, network from China), landscape (no headless rotation; the layout gate and `web-game-stress` cover 844×390), and real-device GPU limits. With a real iPhone or iPad plugged in, Developer Mode and Safari Remote Automation on, the same checks could run on hardware.
 
 ## Development
 

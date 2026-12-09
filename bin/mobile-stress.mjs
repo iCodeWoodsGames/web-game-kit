@@ -25,7 +25,7 @@ const VIEWPORTS = [
 ];
 const LIMITS = { dom: 2000, images: 100, canvases: 8, toasts: 3 };
 const LIMITATIONS = [
-  'This automated WebKit emulation does NOT replace real-iPhone Safari and WeChat smoke tests or reproduce iOS Jetsam.',
+  'This automated WebKit emulation does NOT replace the real Mobile Safari smoke (web-game-ios-smoke) or reproduce iOS Jetsam.',
   'This runner does NOT measure macOS dirty IOSurface VRAM; profile WebKit.GPU separately.',
 ];
 const FLAGS = { '--url': 'url', '--scenario': 'scenario', '--report': 'report', '--loops': 'loops', '--taps': 'taps' };

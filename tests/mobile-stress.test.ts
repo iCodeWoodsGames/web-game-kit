@@ -115,7 +115,7 @@ test('mobile stress defaults run three gameplay loops in both orientations for i
   assert.deepEqual(report.limits, { dom: 2000, images: 100, canvases: 8, toasts: 3 });
   assert.deepEqual(report.errors, []);
   assert.deepEqual(report.failures, []);
-  assert.match(report.limitations.join(' '), /does NOT replace real-iPhone/);
+  assert.match(report.limitations.join(' '), /does NOT replace the real Mobile Safari smoke/);
   assert.match(report.limitations.join(' '), /does NOT measure macOS dirty IOSurface VRAM/);
   assert.deepEqual(state.launches, [{ headless: true }]);
   assert.equal(state.contexts.length, 2);
@@ -487,7 +487,7 @@ test('direct CLI succeeds with only consumer Playwright and exits nonzero on err
   const root = consumer(t);
   const out = execFileSync(process.execPath, [BIN, '--url', URL, '--scenario', './scenario.mjs', '--report', 'report.json', '--loops', '1', '--taps', '2'], { cwd: root, encoding: 'utf8' });
   assert.match(out, /Mobile stress passed/);
-  assert.match(out, /does NOT replace real-iPhone/);
+  assert.match(out, /does NOT replace the real Mobile Safari smoke/);
   assert.match(out, /does NOT measure macOS dirty IOSurface VRAM/);
   assert.equal(JSON.parse(readFileSync(path.join(root, 'report.json'), 'utf8')).passed, true);
   const rejected = spawnSync(process.execPath, [BIN, '--unknown'], { cwd: root, encoding: 'utf8' });
