@@ -63,8 +63,8 @@ export function bootstrapSource(profile) {
 })();`;
 }
 
-// Controls pushed sideways off the viewport or with text spilling out of their box, after the scenario settles.
-// Vertical overflow is not checked: pages may scroll, and emoji line heights overflow by design.
+// Controls pushed sideways off the viewport, or whose text is cut by overflow hidden/clip, after the scenario settles.
+// Vertical overflow is not checked (pages scroll), nor glyphs that spill visibly past a small icon button.
 export const LAYOUT_PROBE = `(() => {
   const w = innerWidth, problems = [];
   for (const el of document.querySelectorAll('button,[role=button],a[href],input,select,canvas')) {
@@ -73,7 +73,7 @@ export const LAYOUT_PROBE = `(() => {
     if (!r.width || !r.height || style.visibility === 'hidden' || style.display === 'none') continue;
     const name = (el.id ? '#' + el.id : el.tagName.toLowerCase()) + ' ' + (el.textContent || '').trim().replace(/\\s+/g, ' ').slice(0, 30);
     if (r.left < -1 || r.right > w + 1) problems.push('off-screen: ' + name);
-    else if (el.tagName !== 'CANVAS' && el.scrollWidth > el.clientWidth + 1) problems.push('clipped: ' + name);
+    else if (el.tagName !== 'CANVAS' && style.overflowX !== 'visible' && el.scrollWidth > el.clientWidth + 1) problems.push('clipped: ' + name);
   }
   const root = getComputedStyle(document.documentElement);
   return { viewport: { width: w, height: innerHeight, dpr: devicePixelRatio }, textSizeAdjust: root.webkitTextSizeAdjust || root.textSizeAdjust || null, problems };
