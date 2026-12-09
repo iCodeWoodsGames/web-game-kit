@@ -40,7 +40,7 @@ export interface FeedbackFormStrings {
 }
 export declare const FEEDBACK_FORM_STRINGS: Record<KitLang, FeedbackFormStrings>;
 export declare function getFeedbackFormStrings(lang: string): FeedbackFormStrings;
-/** Strictly disables outbound links on Y8 and ad portals. */
+/** Strictly disables outbound links on Y8, GamePix and other ad portals. */
 export declare function supportsExternalLinks(target: PortalTarget, provider: PortalProvider): boolean;
 export declare function detectBrowserOs(ua?: string, touchPoints?: number): string;
 export interface FeedbackSlip {

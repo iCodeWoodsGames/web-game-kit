@@ -21,6 +21,7 @@ declare global {
 }
 /**
  * Portal-compliant backend router:
+ * - Y8 and GamePix: always `'none'`.
  * - Poki: strictly `'none'` when `pokiZeroExternal` is true (default) to obey Poki zero-third-party-request rules.
  * - Playhop / Yandex Games: strictly `'yandex_metrica'` ONLY (CSP-isolated; never sends GameAnalytics calls).
  * - CrazyGames & itch.io: `'gameanalytics'` REST API v2 when keys are provided.

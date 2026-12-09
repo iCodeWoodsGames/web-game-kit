@@ -1,6 +1,6 @@
 import type { PlatformAnalytics } from './analytics.js';
-export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'standalone';
-export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamejolt' | 'itch' | 'dev';
+export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'standalone';
+export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamejolt' | 'itch' | 'dev';
 export type KitLang = 'en' | 'zh' | 'ru' | 'es' | 'pt';
 export interface RewardedAdResult {
     rewarded: boolean;
@@ -116,6 +116,27 @@ interface Y8SDK {
         }) => void;
     }) => Promise<unknown>;
 }
+interface GamePixAdResult {
+    success?: boolean;
+    message?: string;
+}
+/** GamePix SDK v3 (https://partners.gamepix.com/sdk/doc/javascript), loaded with `GamePixConfig.lifecycle = 'manual'`. */
+interface GamePixSDK {
+    lang?: () => string;
+    lifecycle?: {
+        loading?: (percentage: number) => unknown;
+        loaded?: () => Promise<unknown>;
+        gameStart?: () => unknown;
+    };
+    events?: {
+        on?: (event: 'pause' | 'resume', callback: () => void) => unknown;
+    };
+    ads?: {
+        interstitial?: () => Promise<GamePixAdResult>;
+        reward?: () => Promise<GamePixAdResult>;
+    };
+    happyMoment?: (type?: string) => void;
+}
 declare global {
     interface Window {
         __PORTAL_TARGET__?: PortalTarget;
@@ -132,6 +153,7 @@ declare global {
             emitReadyEvent: () => void;
         };
         __Y8_CONFIG__?: Y8Config;
+        GamePix?: GamePixSDK;
     }
 }
 export declare function detectLangFromCode(raw: string | null | undefined): KitLang;
@@ -144,6 +166,10 @@ export declare const safeStorage: {
     setSession(key: string, value: string): void;
 };
 export interface PortalHooks<TIap extends string = string> {
+    /**
+     * Pause gameplay, timers and all audio while `true`; resume (respecting the player's mute setting) on `false`.
+     * Called around ads, and on GamePix also for its Player's own `pause` / `resume` events (overlays, tab switches).
+     */
     onAdPause: (active: boolean) => void;
     onCloudSaveLoaded?: (rawJson: string) => void;
     onIapRestored?: (ids: TIap[]) => void;
@@ -155,8 +181,8 @@ export interface PortalHooks<TIap extends string = string> {
 }
 export interface PortalBridgeOptions<TIap extends string = string> {
     /**
-     * Minimum milliseconds between midgame breaks on portals whose SDK does not pace ads itself (default 185_000ms,
-     * never below 180_000ms). Ignored on Poki and CrazyGames: their SDKs pace ads, so the game asks at every natural
+     * Minimum milliseconds between midgame breaks on portals whose SDK does not pace ads itself (Playhop, GamePix;
+     * default 185_000ms, never below 180_000ms). Ignored on Poki and CrazyGames: their SDKs pace ads, so the game asks at every natural
      * break, and Poki forbids client-side ad timers.
      */
     midgameCooldownMs?: number;
@@ -201,6 +227,9 @@ export declare class PortalBridge<TIap extends string = string> {
     private pokiSdk;
     private y8Sdk;
     private y8AdsEnabled;
+    private gpSdk;
+    private gpLoaded;
+    private paused;
     private hooks;
     private readonly midgameCooldownMs;
     private readonly cloudSaveKey;
@@ -217,7 +246,10 @@ export declare class PortalBridge<TIap extends string = string> {
     setHooks(hooks: PortalHooks<TIap>): void;
     /** Defaults unannotated production builds to `defaultTarget` (`'itch'`). */
     getTarget(): PortalTarget;
-    /** Poki and CrazyGames pace midgame ads in their SDKs; a client-side cooldown would only drop ad opportunities. */
+    /**
+     * Poki, CrazyGames and Y8 pace midgame ads in their SDKs; a client-side cooldown would only drop ad opportunities.
+     * GamePix asks the game not to show ads too often, so the bridge applies `midgameCooldownMs` there.
+     */
     pacesAdsItself(): boolean;
     hasLiveAds(): boolean;
     /** True when built for an ad portal, or when a live ad SDK is active. */
@@ -226,7 +258,7 @@ export declare class PortalBridge<TIap extends string = string> {
     isAdBlocked(): boolean;
     /** Native IAP is strictly limited to Playhop / explicit dev preview. */
     supportsIap(): boolean;
-    /** Game Jolt and itch allow outbound links; Y8 and ad portals do not. */
+    /** Game Jolt and itch allow outbound links; Y8, GamePix and other ad portals do not. */
     supportsExternalLinks(): boolean;
     init(): Promise<KitLang | null>;
     /**
@@ -234,6 +266,17 @@ export declare class PortalBridge<TIap extends string = string> {
      * SDK still attaches later; its own `init()` call is bounded by `initTimeoutMs` from the ready event.
      */
     private attachY8;
+    /**
+     * GamePix defaults `lang()` to `'en'` when its Player has no choice, and offers languages the kit lacks, so only a
+     * kit language other than English overrides the game's own (browser) language detection.
+     */
+    private gamePixLang;
+    private setPaused;
+    /**
+     * Reports boot progress (0-100) to portals that draw their own loading bar (GamePix). Call it while assets load,
+     * before `signalReady()`; it is ignored elsewhere and afterwards.
+     */
+    setLoadingProgress(percent: number): void;
     signalReady(): void;
     setGameplayActive(active: boolean): void;
     gameplayStart(): void;
@@ -245,6 +288,7 @@ export declare class PortalBridge<TIap extends string = string> {
         noAds?: boolean;
         nowMs?: number;
     }): Promise<boolean>;
+    private gamePixAd;
     private requestY8Ad;
     purchaseIap(productId: TIap): Promise<boolean>;
     saveCloud(rawJson: string, immediate?: boolean): void;

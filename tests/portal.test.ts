@@ -273,7 +273,7 @@ test('a slow Y8 SDK holds init() only until sdkLoadTimeoutMs, then attaches late
 
 test('async SDK tags may load later; missing SDKs stop waiting at initTimeoutMs', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
-  for (const target of ['crazygames', 'poki', 'playhop']) {
+  for (const target of ['crazygames', 'poki', 'playhop', 'gamepix']) {
     const win: Record<string, unknown> = { __PORTAL_TARGET__: target };
     stubGlobals(t, { window: win });
     const bridge = createPortalBridge({ initTimeoutMs: 50 });
@@ -283,6 +283,7 @@ test('async SDK tags may load later; missing SDKs stop waiting at initTimeoutMs'
     if (target === 'crazygames') win.CrazyGames = { SDK: {} };
     if (target === 'poki') win.PokiSDK = {};
     if (target === 'playhop') win.YaGames = { init: async () => ({}) };
+    if (target === 'gamepix') win.GamePix = {};
     t.mock.timers.tick(25);
     await pending;
     assert.equal(bridge.provider, target);
@@ -550,13 +551,15 @@ test('SDK errors in gameplay and happytime calls never reach the game', async (t
   assert.equal(calls, 3, 'the gameplay state still changed, so stop was forwarded too');
 });
 
-test('happytime is a CrazyGames-only signal', async (t) => {
+test('happytime reaches CrazyGames happytime and GamePix happyMoment only', async (t) => {
   let happy = 0;
   const cg = await bridgeOn(t, { CrazyGames: { SDK: { game: { happytime: () => { happy += 1; } } } } });
   cg.happytime();
+  const gp = await bridgeOn(t, { GamePix: { happyMoment: (type?: string) => { happy += type === undefined ? 10 : 100; } } });
+  gp.happytime();
   const poki = await bridgeOn(t, { PokiSDK: {} });
   poki.happytime();
-  assert.equal(happy, 1);
+  assert.equal(happy, 11);
 });
 
 test('rewarded ads on standalone builds: dev and opted-in builds reward at once, itch is unavailable, an adblocked portal is blocked', async (t) => {
@@ -689,12 +692,12 @@ test('only one ad plays at a time: requests during an ad are busy or skipped', a
 
 test('a live portal SDK without an ad API: rewarded ads are unavailable, midgames are not shown', async (t) => {
   const spy = funnelSpy();
-  for (const page of [{ CrazyGames: { SDK: {} } }, { YaGames: { init: async () => ({}) } }, { PokiSDK: {} }]) {
+  for (const page of [{ CrazyGames: { SDK: {} } }, { YaGames: { init: async () => ({}) } }, { PokiSDK: {} }, { GamePix: {} }]) {
     const bridge = await bridgeOn(t, page, { analytics: spy.analytics });
     assert.deepEqual(await bridge.requestRewardedAd('x'), { rewarded: false, reason: 'unavailable' });
     assert.equal(await bridge.requestMidgameAd({ nowMs: 1_000 }), false);
   }
-  assert.deepEqual(spy.events, Array(3).fill(['x:start', 'x:error', 'midgame:skipped']).flat());
+  assert.deepEqual(spy.events, Array(4).fill(['x:start', 'x:error', 'midgame:skipped']).flat());
 });
 
 test('midgame ads are skipped for no-ads players and on standalone builds', async (t) => {
@@ -892,4 +895,159 @@ test('submitLeaderboardScore sends whole positive scores to the Playhop leaderbo
 
   const poki = await bridgeOn(t, { PokiSDK: {} });
   assert.doesNotThrow(() => poki.submitLeaderboardScore(10));
+});
+
+/** A GamePix SDK v3 fake: records calls, lets a test fire Player events and decides each ad's result. */
+function gamePixFake(overrides: Record<string, unknown> = {}) {
+  const log: string[] = [];
+  const handlers: Record<string, Array<() => void>> = {};
+  const fire = (event: string) => (handlers[event] ?? []).forEach((handler) => handler());
+  let adResult: () => Promise<unknown> = async () => ({ success: true });
+  const ad = (kind: string) => async () => {
+    log.push(kind);
+    // The real SDK pauses the game around an ad itself, on top of the bridge's own pause.
+    fire('pause');
+    const result = await adResult();
+    fire('resume');
+    return result;
+  };
+  const sdk = {
+    lang: () => 'en',
+    lifecycle: {
+      loading: (pct: number) => log.push(`loading:${pct}`),
+      loaded: async () => { log.push('loaded'); },
+      gameStart: () => log.push('gameStart'),
+    },
+    events: { on: (event: string, handler: () => void) => { (handlers[event] ??= []).push(handler); } },
+    ads: { reward: ad('reward'), interstitial: ad('interstitial') },
+    ...overrides,
+  };
+  return { sdk, log, fire, setAd: (next: () => Promise<unknown>) => { adResult = next; } };
+}
+
+test('GamePix init goes live with a kit language only when the Player picks one the kit has', async (t) => {
+  const langs: Array<[() => string, string | null]> = [
+    [() => 'pt', 'pt'],
+    [() => 'en', null],
+    [() => 'de', null],
+    [() => { throw new Error('sdk bug'); }, null],
+  ];
+  for (const [lang, expected] of langs) {
+    stubGlobals(t, { window: { __PORTAL_TARGET__: 'gamepix', GamePix: gamePixFake({ lang }).sdk } });
+    const bridge = new PortalBridge();
+    assert.equal(await bridge.init(), expected);
+    assert.deepEqual(
+      [bridge.provider, bridge.sdkReady, bridge.hasLiveAds(), bridge.supportsAds(), bridge.isAdBlocked()],
+      ['gamepix', true, true, true, false],
+    );
+    assert.deepEqual([bridge.pacesAdsItself(), bridge.supportsIap(), bridge.supportsExternalLinks()], [false, false, false]);
+  }
+  const bare = new PortalBridge();
+  stubGlobals(t, { window: { GamePix: {} } });
+  assert.equal(await bare.init(), null, 'an SDK without lang() leaves the language to the game');
+});
+
+test('a GamePix build whose SDK is blocked runs standalone, ad-blocked, and grants nothing', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  stubGlobals(t, { window: { __PORTAL_TARGET__: 'gamepix' } });
+  const bridge = createPortalBridge({ initTimeoutMs: 10 });
+  const pending = bridge.init();
+  t.mock.timers.tick(10);
+  await pending;
+  assert.deepEqual([bridge.provider, bridge.supportsAds(), bridge.isAdBlocked()], ['standalone', true, true]);
+  assert.deepEqual(await bridge.requestRewardedAd('x'), { rewarded: false, reason: 'blocked' });
+  assert.equal(await bridge.requestMidgameAd(), false);
+});
+
+test('GamePix Player pause and resume reach onAdPause once per change, even when sent twice', async (t) => {
+  const gp = gamePixFake();
+  const bridge = await bridgeOn(t, { GamePix: gp.sdk });
+  const paused: boolean[] = [];
+  bridge.setHooks({ onAdPause: (active) => paused.push(active) });
+  gp.fire('pause');
+  gp.fire('pause');
+  gp.fire('resume');
+  gp.fire('resume');
+  assert.deepEqual(paused, [true, false]);
+});
+
+test('GamePix lifecycle: clamped loading progress until ready, loaded() once, gameStart with gameplay', async (t) => {
+  const gp = gamePixFake();
+  const bridge = await bridgeOn(t, { GamePix: gp.sdk });
+  for (const pct of [-5, 42.4, Number.NaN, 150]) bridge.setLoadingProgress(pct);
+  bridge.signalReady();
+  bridge.signalReady();
+  bridge.setLoadingProgress(100);
+  bridge.gameplayStart();
+  assert.deepEqual(gp.log, ['loading:0', 'loading:42', 'loading:100', 'loaded', 'gameStart']);
+
+  const broken = await bridgeOn(t, {
+    GamePix: { lifecycle: { loading: () => { throw new Error('sdk bug'); }, loaded: () => { throw new Error('sdk bug'); } } },
+  });
+  assert.doesNotThrow(() => broken.setLoadingProgress(10));
+  assert.doesNotThrow(() => broken.signalReady());
+  const elsewhere = await bridgeOn(t, { PokiSDK: {} });
+  assert.doesNotThrow(() => elsewhere.setLoadingProgress(10));
+
+  const rejecting = gamePixFake();
+  rejecting.sdk.lifecycle.loaded = () => Promise.reject(new Error('no Player'));
+  const unanswered = await bridgeOn(t, { GamePix: rejecting.sdk });
+  unanswered.signalReady();
+  assert.deepEqual(await unanswered.requestRewardedAd('x'), { rewarded: true, reason: 'completed' }, 'a failed handshake never blocks ads');
+});
+
+test('GamePix rewarded ads wait for loaded(), reward only on success and pause the game once', async (t) => {
+  let ready!: () => void;
+  const gp = gamePixFake({});
+  gp.sdk.lifecycle.loaded = () => new Promise<void>((resolve) => { ready = resolve; });
+  const spy = funnelSpy();
+  const bridge = await bridgeOn(t, { GamePix: gp.sdk }, { analytics: spy.analytics });
+  const paused: boolean[] = [];
+  bridge.setHooks({ onAdPause: (active) => paused.push(active) });
+  bridge.signalReady();
+  bridge.gameplayStart();
+
+  const first = bridge.requestRewardedAd('boost');
+  assert.equal(await isPending(first), true);
+  assert.ok(!gp.log.includes('reward'), 'no ad request before the loaded() handshake');
+  ready();
+  assert.deepEqual(await first, { rewarded: true, reason: 'completed' });
+  assert.deepEqual(paused, [true, false]);
+
+  const results: Array<[() => Promise<unknown>, string]> = [
+    [async () => ({ success: false }), 'cancelled'],
+    [async () => ({ success: false, message: 'GamePix Player not found' }), 'error'],
+    [async () => undefined, 'cancelled'],
+    [() => Promise.reject(new Error('sdk bug')), 'error'],
+  ];
+  for (const [result, reason] of results) {
+    gp.setAd(result);
+    assert.deepEqual(await bridge.requestRewardedAd('boost'), { rewarded: false, reason });
+  }
+  assert.deepEqual(spy.events, [
+    'boost:start', 'boost:complete', 'boost:start', 'boost:skip', 'boost:start', 'boost:error',
+    'boost:start', 'boost:skip', 'boost:start', 'boost:error',
+  ]);
+  assert.equal(gp.log.filter((entry) => entry === 'gameStart').length, 6, 'gameplay resumes after every ad');
+});
+
+test('GamePix midgames count only a successful interstitial and keep the 185 s client cooldown', async (t) => {
+  const gp = gamePixFake();
+  const bridge = await bridgeOn(t, { GamePix: gp.sdk });
+  bridge.signalReady();
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_000_000 }), true);
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_184_999 }), false);
+  assert.equal(gp.log.filter((entry) => entry === 'interstitial').length, 1, 'the cooldown never asks the SDK');
+  gp.setAd(async () => ({ success: false }));
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_185_000 }), false);
+  gp.setAd(async () => undefined);
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_185_000 }), false);
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  gp.setAd(() => new Promise(() => {}));
+  const stalled = bridge.requestMidgameAd({ nowMs: 1_185_000 });
+  await settle();
+  t.mock.timers.tick(35_000);
+  assert.equal(await stalled, false);
+  assert.equal(bridge.adInProgress, false);
 });

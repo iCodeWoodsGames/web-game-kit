@@ -11,9 +11,12 @@ import {
 } from '../src/feedback.ts';
 import { stubGlobals } from './helpers.ts';
 
-test('Y8 feedback stays copy-only; Game Jolt feedback can link out', () => {
+test('Y8 and GamePix feedback stays copy-only; Game Jolt feedback can link out', () => {
   for (const provider of ['standalone', 'y8'] as const) {
     assert.equal(supportsExternalLinks('y8', provider), false);
+  }
+  for (const provider of ['standalone', 'gamepix'] as const) {
+    assert.equal(supportsExternalLinks('gamepix', provider), false);
   }
   assert.equal(supportsExternalLinks('gamejolt', 'standalone'), true);
 });

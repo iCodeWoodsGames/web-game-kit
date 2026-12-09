@@ -4,6 +4,7 @@ const GA_FLUSH_BATCH_SIZE = 15;
 const GA_MAX_QUEUE_SIZE = 60;
 /**
  * Portal-compliant backend router:
+ * - Y8 and GamePix: always `'none'`.
  * - Poki: strictly `'none'` when `pokiZeroExternal` is true (default) to obey Poki zero-third-party-request rules.
  * - Playhop / Yandex Games: strictly `'yandex_metrica'` ONLY (CSP-isolated; never sends GameAnalytics calls).
  * - CrazyGames & itch.io: `'gameanalytics'` REST API v2 when keys are provided.
@@ -14,8 +15,8 @@ export function resolveAnalyticsBackend(target, provider, cfg, opts) {
         return 'none';
     if (opts?.isE2e && !opts?.forceTestAnalytics)
         return 'none';
-    // Y8 builds are reach-only: no third-party telemetry or outbound links.
-    if (target === 'y8' || provider === 'y8')
+    // Y8 builds are reach-only, and GamePix bans external analytics: no third-party telemetry or outbound links.
+    if (target === 'y8' || provider === 'y8' || target === 'gamepix' || provider === 'gamepix')
         return 'none';
     const pokiZero = opts?.pokiZeroExternal ?? true;
     if (pokiZero && (target === 'poki' || provider === 'poki')) {

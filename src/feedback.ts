@@ -224,7 +224,7 @@ export function getFeedbackFormStrings(lang: string): FeedbackFormStrings {
   return FEEDBACK_FORM_STRINGS[lang as KitLang] ?? FEEDBACK_FORM_STRINGS.en;
 }
 
-/** Strictly disables outbound links on Y8 and ad portals. */
+/** Strictly disables outbound links on Y8, GamePix and other ad portals. */
 export function supportsExternalLinks(target: PortalTarget, provider: PortalProvider): boolean {
   if (provider !== 'standalone') return false;
   return target === 'itch' || target === 'dev' || target === 'gamejolt';

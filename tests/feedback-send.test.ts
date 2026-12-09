@@ -54,9 +54,11 @@ test('scrub removes links and e-mail-like strings, control characters and extra 
   assert.equal(scrubFeedbackMessage('abc', -1), '');
 });
 
-test('sending is off on Y8, Playhop, strict Poki and local dev; on for CrazyGames, itch.io and Game Jolt', () => {
+test('sending is off on Y8, GamePix, Playhop, strict Poki and local dev; on for CrazyGames, itch.io and Game Jolt', () => {
   assert.equal(supportsFeedbackSend('y8', 'y8'), false);
   assert.equal(supportsFeedbackSend('crazygames', 'y8'), false);
+  assert.equal(supportsFeedbackSend('gamepix', 'standalone'), false);
+  assert.equal(supportsFeedbackSend('itch', 'gamepix'), false);
   assert.equal(supportsFeedbackSend('playhop', 'playhop'), false);
   assert.equal(supportsFeedbackSend('itch', 'playhop'), false);
   assert.equal(supportsFeedbackSend('poki', 'poki'), false);

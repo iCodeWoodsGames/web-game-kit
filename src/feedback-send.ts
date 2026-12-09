@@ -6,7 +6,7 @@ import type { PortalProvider, PortalTarget } from './portal.js';
  * the read-only share link at $0. The kit renders nothing: each game draws its own 🐞 dialog with
  * `getFeedbackFormStrings()` and calls `sender.send()`.
  *
- * Kept out of the package root so a Y8 bundle never carries the endpoint URL (the pack audit rejects it).
+ * Kept out of the package root so a Y8 or GamePix bundle never carries the endpoint URL (the pack audit rejects it).
  */
 
 /** The studio's shared Umami website (public: it ships in every build; Studio HQ L-0090, 963239327/studio-hq#7). */
@@ -44,7 +44,7 @@ export function scrubFeedbackMessage(raw: string, maxChars = FEEDBACK_MAX_CHARS)
 }
 
 /**
- * Where a typed note may be sent. Never on Y8 (no network calls), Playhop (Yandex Metrica only) or Poki while its
+ * Where a typed note may be sent. Never on Y8 (no network calls), GamePix (no external analytics), Playhop (Yandex Metrica only) or Poki while its
  * zero-external rule holds (the default); CrazyGames, itch.io and Game Jolt allow cookie-free analytics calls.
  * Local `dev` builds stay silent unless `allowDev` is set for a deliberate test.
  */
@@ -54,6 +54,7 @@ export function supportsFeedbackSend(
   opts?: { pokiZeroExternal?: boolean; allowDev?: boolean },
 ): boolean {
   if (target === 'y8' || provider === 'y8') return false;
+  if (target === 'gamepix' || provider === 'gamepix') return false;
   if (target === 'playhop' || provider === 'playhop') return false;
   if (target === 'poki' || provider === 'poki') return opts?.pokiZeroExternal === false;
   if (target === 'dev') return opts?.allowDev === true;

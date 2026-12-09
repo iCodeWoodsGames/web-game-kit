@@ -3,11 +3,11 @@
 Zero-dependency commercial HTML5 web-game SDK shared across **iCodeWoodsGames** titles.
 
 ## Features
-- **`@icodewoods/web-game-kit/portal`**: **CrazyGames SDK v3**, **Y8 minimal SDK v2**, ad-free **itch.io / Game Jolt**, iframe-safe storage and outbound-link gates. Async SDK loading is bounded by the init timeout. CrazyGames and Y8 pace ads themselves; skipped Y8 breaks never pause the game and only `adViewed` can grant a reward.
-- **`@icodewoods/web-game-kit/analytics`**: Privacy-safe per-portal analytics, persisted player opt-out, optional production-host allow-list and a local recent-error buffer. CrazyGames, itch.io and Game Jolt can use GameAnalytics; Y8 sends no third-party telemetry.
-- **`@icodewoods/web-game-kit/feedback`**: 5-language (`EN / 中文 / RU / ES / PT-BR`) diagnostic slips. Y8 and ad portals are copy-only; itch.io and Game Jolt allow GitHub/email feedback.
-- **`@icodewoods/web-game-kit/feedback-send`**: one-tap in-game notes (bug, idea or praise, up to 300 characters) sent as one cookie-free Umami event when the player presses Send. On for CrazyGames, itch.io and Game Jolt; off on Y8, Playhop and strict Poki.
-- **`web-game-pack` CLI**: Async SDK injection, portal-specific analytics, CrazyGames download/file limits and a fail-closed static URL audit for Y8 and strict Poki builds.
+- **`@icodewoods/web-game-kit/portal`**: **CrazyGames SDK v3**, **Y8 minimal SDK v2**, **GamePix SDK v3** (opt-in), ad-free **itch.io / Game Jolt**, iframe-safe storage and outbound-link gates. Async SDK loading is bounded by the init timeout. CrazyGames and Y8 pace ads themselves; skipped Y8 breaks never pause the game and only `adViewed` can grant a reward.
+- **`@icodewoods/web-game-kit/analytics`**: Privacy-safe per-portal analytics, persisted player opt-out, optional production-host allow-list and a local recent-error buffer. CrazyGames, itch.io and Game Jolt can use GameAnalytics; Y8 and GamePix send no third-party telemetry.
+- **`@icodewoods/web-game-kit/feedback`**: 5-language (`EN / 中文 / RU / ES / PT-BR`) diagnostic slips. Y8, GamePix and ad portals are copy-only; itch.io and Game Jolt allow GitHub/email feedback.
+- **`@icodewoods/web-game-kit/feedback-send`**: one-tap in-game notes (bug, idea or praise, up to 300 characters) sent as one cookie-free Umami event when the player presses Send. On for CrazyGames, itch.io and Game Jolt; off on Y8, GamePix, Playhop and strict Poki.
+- **`web-game-pack` CLI**: SDK injection, portal-specific analytics, CrazyGames download/file limits and a fail-closed static URL audit for Y8, GamePix and strict Poki builds.
 - **`@icodewoods/web-game-kit/layout-gate`**: the shared layout and regression gate (Studio HQ D-021) for Playwright: a screens × languages × sizes matrix runner, generic DOM checks, a canvas-label probe, a world-box hook, a ratcheting baseline and screenshot comparison.
 - **`web-game-stress` CLI**: Reusable muted, headless WebKit iPhone Safari / WeChat stress runner; install Playwright in the consuming game, not in this zero-runtime-dependency kit.
 
@@ -16,7 +16,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.5.0
+npm install github:iCodeWoodsGames/web-game-kit#v1.6.0
 ```
 
 ## Quickstart
@@ -46,7 +46,7 @@ analytics.init({
 });
 portal.signalReady();
 
-// Outbound links are disabled on Y8 and ad portals.
+// Outbound links are disabled on Y8, GamePix and ad portals.
 const slip = buildFeedbackSlip({
   gameTitle: 'My Game',
   version: window.__APP_VERSION__ ?? '1.0.0',
@@ -89,13 +89,24 @@ Optional `portal.config.json` in the game root:
 
 The default list is `crazygames`, `itch`, `y8`, `gamejolt`. An explicit existing list is never rewritten: update it when upgrading. Y8 requires a real `y8.appId`; packing fails with instructions if it is missing. Remove `gameId` entirely for an ad-free Y8 build. The kit sets `autoLogin: false`, installs the `y8sdk.ready` listener before `emitReadyEvent()`, and keeps the game playable when SDK loading or initialization fails. Y8 disallows outbound links even without ads. Game Jolt needs no ad SDK and never exposes native IAP.
 
-SDK scripts are async, and target/config injection precedes the game's scripts. Always `await portal.init()` before `signalReady()` and gameplay. On Y8, `init()` waits at most `sdkLoadTimeoutMs` (default 5 s, never above `initTimeoutMs`) for `y8sdk.ready` and the SDK's own `init()`; after that it resolves standalone so the first screen is never held by a slow SDK. The bridge keeps listening and attaches when Y8 becomes ready, then calls `onLateSdkReady('y8')` once: re-check `portal.hasLiveAds()` there to show ad buttons hidden at boot. A game with its own CSP must permit `https://cdn.y8.com` in `script-src` and Y8's documented connection hosts (`account.y8.com`, `playtomic.y8.com`, `t.y8.com`, `www.y8.com`); this packer does not weaken an existing CSP.
+SDK scripts are async (GamePix's excepted, below), and target/config injection precedes the game's scripts. Always `await portal.init()` before `signalReady()` and gameplay. On Y8, `init()` waits at most `sdkLoadTimeoutMs` (default 5 s, never above `initTimeoutMs`) for `y8sdk.ready` and the SDK's own `init()`; after that it resolves standalone so the first screen is never held by a slow SDK. The bridge keeps listening and attaches when Y8 becomes ready, then calls `onLateSdkReady('y8')` once: re-check `portal.hasLiveAds()` there to show ad buttons hidden at boot. A game with its own CSP must permit `https://cdn.y8.com` in `script-src` and Y8's documented connection hosts (`account.y8.com`, `playtomic.y8.com`, `t.y8.com`, `www.y8.com`); this packer does not weaken an existing CSP.
+
+### GamePix (opt-in)
+
+Add `"gamepix"` to `portals`; it is not a default target. GamePix bans outbound links (privacy-policy and "more games" links included), external analytics, external ads and every third-party SDK except its own, so its build is packed like Y8's: no analytics config whatever the `GA_*` keys say, feedback sending and links off, and the same fail-closed URL audit with only `https://integration.gamepix.com/sdk/v3/gamepix.sdk.js` allowed. Pack a sanitized bundle with `"portalDistDirs": {"y8": "dist-y8", "gamepix": "dist-y8"}` when the Y8 bundle already strips links and telemetry; the target is injected at pack time, so one sanitized bundle serves both.
+
+- **Synchronous SDK**: the packer writes `window.GamePixConfig={lifecycle:"manual"}` and a synchronous (not async) SDK tag before the game's scripts. The SDK syncs `localStorage` with the GamePix Player and loses anything written before it loads; read saves with `getItem` on known keys (`safeStorage` does), never by enumerating storage. The Player draws its own loading bar until `signalReady()`.
+- **Lifecycle**: `portal.setLoadingProgress(percent)` (0-100, optional) feeds that bar while assets load; `signalReady()` sends `lifecycle.loaded()`, and ad requests wait for that handshake; the first `gameplayStart()` sends `lifecycle.gameStart()`; `happytime()` sends `happyMoment()`.
+- **Pause**: `onAdPause(true/false)` also fires on the Player's own `pause` / `resume` events, at most once per change even when GamePix sends them twice; it must pause gameplay and mute all audio.
+- **Ads**: `requestRewardedAd()` rewards only on `{ success: true }`; a closed or unfilled ad is `cancelled`, a request the SDK refuses or that rejects or times out is `error`. `requestMidgameAd()` returns the SDK's `success` for `ads.interstitial()` ("the interstitial flow completed"). Outside a real GamePix Player the SDK resolves interstitials with `success: true` without showing an ad and rewarded ads with `success: false` (measured with the live SDK in headless Chromium, 2026-12-09), so never grant anything for a midgame. GamePix does not promise to pace breaks, so the bridge keeps `midgameCooldownMs` (185 s by default) there; ask only at natural pauses, never from a timer.
+- **Language**: `init()` returns GamePix's `lang()` only when it is a kit language other than English (today `pt`); otherwise it returns `null` and the game keeps its own browser-language detection, as GamePix's guidelines ask.
+- **Blocked SDK**: without `window.GamePix` after `initTimeoutMs`, the game runs standalone with `isAdBlocked()` true and no rewards.
 
 GameAnalytics uses `GA_GAME_KEY` / `GA_SECRET_KEY` or per-portal overrides in the shell or gitignored `.env.analytics.local`: `GA_CRAZYGAMES_*`, `GA_ITCH_*`, `GA_GAMEJOLT_*`. Y8 ignores analytics keys. Legacy Poki remains zero-external by default; legacy Playhop keeps its isolated Metrica path.
 
 CrazyGames builds fail above 1,500 files, 250 MB total or 50 MB initial download (20 MB with `"crazygamesMobile": true`, decimal MB). By default every file counts as initial. For genuinely lazy-loaded assets, set `"initialFiles": ["index.html", "assets/app.js", "..."]` to the full initial dependency set; the list must include `index.html` and existing files. This is a conservative static budget check, not a network-waterfall measurement.
 
-Y8 and strict Poki builds reject literal external URLs (including escaped/protocol-relative ones) in HTML, JS, CSS, JSON and SVG, except their exact SDK URL and the W3C namespace identifiers (SVG, XLink, XHTML, MathML, XML, XMLNS) that React DOM and SVG builders carry. The audit unescapes `\/` first, so an inline regex such as `/Line\//i` reads as a protocol-relative URL and fails it: use `new RegExp('Line/', 'i')` or a string test instead. The audit deliberately fails closed, including URLs in unreachable code: move disallowed links/telemetry out of those bundles. It cannot prove the absence of dynamically assembled URLs; test the packed build with SDK failures and a network log before submission.
+Y8, GamePix and strict Poki builds reject literal external URLs (including escaped/protocol-relative ones) in HTML, JS, CSS, JSON and SVG, except their exact SDK URL and the W3C namespace identifiers (SVG, XLink, XHTML, MathML, XML, XMLNS) that React DOM and SVG builders carry. The audit unescapes `\/` first, so an inline regex such as `/Line\//i` reads as a protocol-relative URL and fails it: use `new RegExp('Line/', 'i')` or a string test instead. The audit deliberately fails closed, including URLs in unreachable code: move disallowed links/telemetry out of those bundles. It cannot prove the absence of dynamically assembled URLs; test the packed build with SDK failures and a network log before submission.
 
 When the shared game bundle contains link-enabled feedback or analytics code, create a genuinely separate no-links/no-telemetry Y8 build at compile time. Set `"portalDistDirs": {"y8": "dist-y8"}` to package that build while the other targets use `distDir` (default `dist`). The same map supports a separately sanitized legacy Poki build. Runtime target checks alone do not remove URL literals and will not satisfy the conservative audit.
 
@@ -142,32 +153,36 @@ if (sender.enabled) {
 }
 ```
 
-- **Where**: CrazyGames, itch.io and Game Jolt send; Y8, Playhop, strict Poki and local `dev` builds (unless `allowDev`) do not. When `sender.enabled` is false, show only the copy-only slip; on itch.io and Game Jolt keep the GitHub and e-mail links as a second option.
+- **Where**: CrazyGames, itch.io and Game Jolt send; Y8, GamePix, Playhop, strict Poki and local `dev` builds (unless `allowDev`) do not. When `sender.enabled` is false, show only the copy-only slip; on itch.io and Game Jolt keep the GitHub and e-mail links as a second option.
 - **What**: event `feedback` in the studio's shared Umami website (`STUDIO_UMAMI_WEBSITE_ID`, Studio HQ L-0090) with `kind`, `message`, `game`, `version`, `locale`, `screen` (viewport) and `portal`. No cookies, no stored ID, no page view. The message is trimmed to 300 characters, control characters are dropped, and links and e-mail-like strings become `[link]` / `[email]`.
 - **Limits**: one message a minute and five per page load; a failed send gives its slot back, and a second Send while one is in flight is refused (`busy`).
 - **Privacy text**: say that a typed message is sent only when the player presses Send, and name Umami.
-- **Y8**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
+- **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
+
+## Upgrade from v1.5.0
+
+Install the v1.6.0 tag. Nothing changes for the four default targets. To ship on GamePix, add `"gamepix"` to `portal.config.json` → `portals`, point `portalDistDirs.gamepix` at the sanitized no-links/no-telemetry bundle, call `setLoadingProgress()` while loading if the game has a boot loader, and make sure `onAdPause` pauses and mutes (see GamePix above). Keep the game's own Umami funnel silent on `gamepix` like on `y8`. Then test the ZIP in GamePix's Testing Toolkit on my.gamepix.com before submitting.
 
 ## Upgrade from v1.4.0
 
-Install the v1.5.0 tag. Nothing changes until the game adopts `/layout-gate` (above); a game with its own copy of mini-mart-rush's `scripts/layout-checks.mjs` can switch to the kit's and keep its baseline file, whose keys are unchanged.
+Install the v1.6.0 tag. Nothing changes until the game adopts `/layout-gate` (above); a game with its own copy of mini-mart-rush's `scripts/layout-checks.mjs` can switch to the kit's and keep its baseline file, whose keys are unchanged.
 
 ## Upgrade from v1.3.1
 
-Install the v1.5.0 tag. Nothing changes until the game adds the feedback form above; existing `FeedbackStrings` are unchanged (the form labels are a separate `FEEDBACK_FORM_STRINGS`).
+Install the v1.6.0 tag. Nothing changes until the game adds the feedback form above; existing `FeedbackStrings` are unchanged (the form labels are a separate `FEEDBACK_FORM_STRINGS`).
 
 ## Upgrade from v1.3.0
 
-Install the v1.5.0 tag. The Y8/Poki URL audit now accepts W3C namespace identifiers, so a React game's vendor chunk passes it without a rewrite; other URLs (for example React's `https://react.dev/errors/` decoder link) still fail and must be stripped from the sanitized bundle.
+Install the v1.6.0 tag. The Y8/Poki URL audit now accepts W3C namespace identifiers, so a React game's vendor chunk passes it without a rewrite; other URLs (for example React's `https://react.dev/errors/` decoder link) still fail and must be stripped from the sanitized bundle.
 
 ## Upgrade from v1.2.0
 
-Install the v1.5.0 tag. A game that raced `portal.init()` against its own boot ceiling on Y8 can drop that workaround: move its late-ready handling into the `onLateSdkReady` hook. Leave `sdkLoadTimeoutMs` at its default unless the game's own boot ceiling is shorter.
+Install the v1.6.0 tag. A game that raced `portal.init()` against its own boot ceiling on Y8 can drop that workaround: move its late-ready handling into the `onLateSdkReady` hook. Leave `sdkLoadTimeoutMs` at its default unless the game's own boot ceiling is shorter.
 
 ## Upgrade from v1.1.x
 
-Install the v1.5.0 tag, update `portal.config.json` to the four launch targets above, obtain the game's Y8 IDs, and rebuild with `npm run pack:portals`. Commit both dependency manifests. Remove Poki-only post-pack assumptions (for example scripts that unconditionally open a Poki ZIP), and do not upload old ZIPs left in `dist-portals`.
+Install the v1.6.0 tag, update `portal.config.json` to the four launch targets above, obtain the game's Y8 IDs, and rebuild with `npm run pack:portals`. Commit both dependency manifests. Remove Poki-only post-pack assumptions (for example scripts that unconditionally open a Poki ZIP), and do not upload old ZIPs left in `dist-portals`.
 
 Use the bridge and feedback helpers instead of local target unions or hardcoded portal checks: Y8 has no outbound links, Game Jolt does; neither supports IAP. Game Jolt's actual game frame is often `cdn-files.gamejolt.net` or `serve.gamejolt.net`, so an analytics host allow-list needs `*.gamejolt.net`. Run the game's full gate and packed-build smoke tests; these kit changes do not replace first-submission or real-device approval.
 

@@ -1,7 +1,7 @@
 import type { PlatformAnalytics } from './analytics.js';
 
-export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'standalone';
-export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamejolt' | 'itch' | 'dev';
+export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'standalone';
+export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamejolt' | 'itch' | 'dev';
 export type KitLang = 'en' | 'zh' | 'ru' | 'es' | 'pt';
 
 export interface RewardedAdResult {
@@ -105,6 +105,27 @@ interface Y8SDK {
   }) => Promise<unknown>;
 }
 
+interface GamePixAdResult {
+  success?: boolean;
+  message?: string;
+}
+
+/** GamePix SDK v3 (https://partners.gamepix.com/sdk/doc/javascript), loaded with `GamePixConfig.lifecycle = 'manual'`. */
+interface GamePixSDK {
+  lang?: () => string;
+  lifecycle?: {
+    loading?: (percentage: number) => unknown;
+    loaded?: () => Promise<unknown>;
+    gameStart?: () => unknown;
+  };
+  events?: { on?: (event: 'pause' | 'resume', callback: () => void) => unknown };
+  ads?: {
+    interstitial?: () => Promise<GamePixAdResult>;
+    reward?: () => Promise<GamePixAdResult>;
+  };
+  happyMoment?: (type?: string) => void;
+}
+
 declare global {
   interface Window {
     __PORTAL_TARGET__?: PortalTarget;
@@ -114,6 +135,7 @@ declare global {
     PokiSDK?: PokiSDK;
     y8?: { sdk: () => Y8SDK; emitReadyEvent: () => void };
     __Y8_CONFIG__?: Y8Config;
+    GamePix?: GamePixSDK;
   }
 }
 
@@ -207,6 +229,10 @@ export const safeStorage = {
 };
 
 export interface PortalHooks<TIap extends string = string> {
+  /**
+   * Pause gameplay, timers and all audio while `true`; resume (respecting the player's mute setting) on `false`.
+   * Called around ads, and on GamePix also for its Player's own `pause` / `resume` events (overlays, tab switches).
+   */
   onAdPause: (active: boolean) => void;
   onCloudSaveLoaded?: (rawJson: string) => void;
   onIapRestored?: (ids: TIap[]) => void;
@@ -219,8 +245,8 @@ export interface PortalHooks<TIap extends string = string> {
 
 export interface PortalBridgeOptions<TIap extends string = string> {
   /**
-   * Minimum milliseconds between midgame breaks on portals whose SDK does not pace ads itself (default 185_000ms,
-   * never below 180_000ms). Ignored on Poki and CrazyGames: their SDKs pace ads, so the game asks at every natural
+   * Minimum milliseconds between midgame breaks on portals whose SDK does not pace ads itself (Playhop, GamePix;
+   * default 185_000ms, never below 180_000ms). Ignored on Poki and CrazyGames: their SDKs pace ads, so the game asks at every natural
    * break, and Poki forbids client-side ad timers.
    */
   midgameCooldownMs?: number;
@@ -256,7 +282,8 @@ async function waitForSdk(target: PortalTarget, timeoutMs: number): Promise<numb
   let waited = 0;
   const available = () =>
     target === 'crazygames' ? Boolean(window.CrazyGames?.SDK) :
-    target === 'poki' ? Boolean(window.PokiSDK) : Boolean(window.YaGames?.init);
+    target === 'poki' ? Boolean(window.PokiSDK) :
+    target === 'gamepix' ? Boolean(window.GamePix) : Boolean(window.YaGames?.init);
   while (!available() && remaining > 0) {
     const delay = Math.min(25, remaining);
     await new Promise<void>((resolve) => setTimeout(resolve, delay));
@@ -310,6 +337,9 @@ export class PortalBridge<TIap extends string = string> {
   private pokiSdk: PokiSDK | null = null;
   private y8Sdk: Y8SDK | null = null;
   private y8AdsEnabled = false;
+  private gpSdk: GamePixSDK | null = null;
+  private gpLoaded: Promise<unknown> | undefined;
+  private paused = false;
   private hooks: PortalHooks<TIap> | null = null;
   private readonly midgameCooldownMs: number;
   private readonly cloudSaveKey: string;
@@ -349,20 +379,24 @@ export class PortalBridge<TIap extends string = string> {
     return this.defaultTarget;
   }
 
-  /** Poki and CrazyGames pace midgame ads in their SDKs; a client-side cooldown would only drop ad opportunities. */
+  /**
+   * Poki, CrazyGames and Y8 pace midgame ads in their SDKs; a client-side cooldown would only drop ad opportunities.
+   * GamePix asks the game not to show ads too often, so the bridge applies `midgameCooldownMs` there.
+   */
   pacesAdsItself(): boolean {
     return this.provider === 'poki' || this.provider === 'crazygames' || this.provider === 'y8';
   }
 
   hasLiveAds(): boolean {
     return this.provider === 'crazygames' || this.provider === 'playhop' || this.provider === 'poki' ||
+      this.provider === 'gamepix' ||
       (this.provider === 'y8' && this.y8AdsEnabled);
   }
 
   /** True when built for an ad portal, or when a live ad SDK is active. */
   supportsAds(): boolean {
     const t = this.getTarget();
-    return this.hasLiveAds() || t === 'crazygames' || t === 'playhop' || t === 'poki' || t === 'dev' ||
+    return this.hasLiveAds() || t === 'crazygames' || t === 'playhop' || t === 'poki' || t === 'gamepix' || t === 'dev' ||
       (t === 'y8' && Boolean((this.y8Config ?? (typeof window === 'undefined' ? undefined : window.__Y8_CONFIG__))?.gameId));
   }
 
@@ -377,7 +411,7 @@ export class PortalBridge<TIap extends string = string> {
     return this.provider === 'playhop' || this.getTarget() === 'playhop' || this.getTarget() === 'dev';
   }
 
-  /** Game Jolt and itch allow outbound links; Y8 and ad portals do not. */
+  /** Game Jolt and itch allow outbound links; Y8, GamePix and other ad portals do not. */
   supportsExternalLinks(): boolean {
     if (this.provider !== 'standalone') return false;
     const t = this.getTarget();
@@ -406,7 +440,7 @@ export class PortalBridge<TIap extends string = string> {
         }
         return null;
       }
-      if (target === 'crazygames' || target === 'poki' || target === 'playhop') {
+      if (target === 'crazygames' || target === 'poki' || target === 'playhop' || target === 'gamepix') {
         timeoutMs = await waitForSdk(target, timeoutMs);
       }
       if (window.YaGames?.init) {
@@ -453,6 +487,15 @@ export class PortalBridge<TIap extends string = string> {
         await withTimeout(Promise.resolve(this.pokiSdk.init?.()), undefined, timeoutMs);
         this.provider = 'poki';
         this.sdkReady = true;
+      } else if (window.GamePix) {
+        const gp = window.GamePix;
+        // GamePix may send pause or resume twice in a row (SDK and Player); setPaused only reports changes.
+        gp.events?.on?.('pause', () => this.setPaused(true));
+        gp.events?.on?.('resume', () => this.setPaused(false));
+        this.gpSdk = gp;
+        this.provider = 'gamepix';
+        this.sdkReady = true;
+        detectedLang = this.gamePixLang(gp);
       }
     } catch (error) {
       this.analytics?.trackError('runtime', `Portal SDK initialization: ${String(error)}`, 'portal');
@@ -500,6 +543,38 @@ export class PortalBridge<TIap extends string = string> {
     }
   }
 
+  /**
+   * GamePix defaults `lang()` to `'en'` when its Player has no choice, and offers languages the kit lacks, so only a
+   * kit language other than English overrides the game's own (browser) language detection.
+   */
+  private gamePixLang(gp: GamePixSDK): KitLang | null {
+    try {
+      const lang = detectLangFromCode(gp.lang?.());
+      return lang === 'en' ? null : lang;
+    } catch {
+      return null;
+    }
+  }
+
+  private setPaused(active: boolean): void {
+    if (this.paused === active) return;
+    this.paused = active;
+    this.hooks?.onAdPause(active);
+  }
+
+  /**
+   * Reports boot progress (0-100) to portals that draw their own loading bar (GamePix). Call it while assets load,
+   * before `signalReady()`; it is ignored elsewhere and afterwards.
+   */
+  setLoadingProgress(percent: number): void {
+    if (this.readySent || !Number.isFinite(percent)) return;
+    try {
+      this.gpSdk?.lifecycle?.loading?.(Math.round(Math.min(100, Math.max(0, percent))));
+    } catch {
+      // ignore
+    }
+  }
+
   signalReady(): void {
     if (this.readySent) return;
     this.readySent = true;
@@ -507,6 +582,8 @@ export class PortalBridge<TIap extends string = string> {
       this.cgSdk?.game?.loadingStop?.();
       this.yaSdk?.features?.LoadingAPI?.ready?.();
       this.pokiSdk?.gameLoadingFinished?.();
+      // GamePix serves ads only after its loaded() handshake settles, so ad requests wait for it.
+      if (this.gpSdk?.lifecycle?.loaded) this.gpLoaded = Promise.resolve(this.gpSdk.lifecycle.loaded()).catch(() => undefined);
     } catch {
       // ignore
     }
@@ -520,6 +597,7 @@ export class PortalBridge<TIap extends string = string> {
         this.cgSdk?.game?.gameplayStart?.();
         this.yaSdk?.features?.GameplayAPI?.start?.();
         this.pokiSdk?.gameplayStart?.();
+        this.gpSdk?.lifecycle?.gameStart?.();
       } else {
         this.cgSdk?.game?.gameplayStop?.();
         this.yaSdk?.features?.GameplayAPI?.stop?.();
@@ -541,6 +619,7 @@ export class PortalBridge<TIap extends string = string> {
   happytime(): void {
     try {
       this.cgSdk?.game?.happytime?.();
+      this.gpSdk?.happyMoment?.();
     } catch {
       // ignore
     }
@@ -569,11 +648,11 @@ export class PortalBridge<TIap extends string = string> {
     this.adInProgress = true;
     const wasPlaying = this.gameplayActive;
     if (wasPlaying) this.setGameplayActive(false);
-    this.hooks?.onAdPause(true);
+    this.setPaused(true);
 
     const finish = (res: RewardedAdResult): RewardedAdResult => {
       this.adInProgress = false;
-      this.hooks?.onAdPause(false);
+      this.setPaused(false);
       if (wasPlaying) this.setGameplayActive(true);
       const stage = res.rewarded ? 'complete' : res.reason === 'cancelled' ? 'skip' : 'error';
       this.analytics?.trackAd(placement, stage);
@@ -619,6 +698,13 @@ export class PortalBridge<TIap extends string = string> {
         const ok = await withTimeout(this.pokiSdk.rewardedBreak(), false, this.adTimeoutMs);
         return finish({ rewarded: Boolean(ok), reason: ok ? 'completed' : 'cancelled' });
       }
+
+      if (this.provider === 'gamepix' && this.gpSdk?.ads?.reward) {
+        const res = await withTimeout(this.gamePixAd('reward'), { success: false, message: 'timeout' }, this.adTimeoutMs);
+        // A plain `success: false` is a closed ad or no fill; a message means the request itself failed.
+        return finish(res.success === true ? { rewarded: true, reason: 'completed' } :
+          { rewarded: false, reason: res.message ? 'error' : 'cancelled' });
+      }
     } catch {
       return finish({ rewarded: false, reason: 'error' });
     }
@@ -647,7 +733,7 @@ export class PortalBridge<TIap extends string = string> {
     this.adInProgress = true;
     const wasPlaying = this.gameplayActive;
     if (wasPlaying) this.setGameplayActive(false);
-    this.hooks?.onAdPause(true);
+    this.setPaused(true);
 
     let shown = false;
     try {
@@ -686,17 +772,25 @@ export class PortalBridge<TIap extends string = string> {
           this.adTimeoutMs,
         );
         shown = started;
+      } else if (this.provider === 'gamepix' && this.gpSdk?.ads?.interstitial) {
+        const res = await withTimeout(this.gamePixAd('interstitial'), { success: false }, this.adTimeoutMs);
+        shown = res.success === true;
       }
     } catch {
       shown = false;
     } finally {
       if (shown) this.lastMidgameAt = opts?.nowMs ?? Date.now();
       this.adInProgress = false;
-      this.hooks?.onAdPause(false);
+      this.setPaused(false);
       if (wasPlaying) this.setGameplayActive(true);
       this.analytics?.trackMidgame(shown);
     }
     return shown;
+  }
+
+  private async gamePixAd(kind: 'reward' | 'interstitial'): Promise<GamePixAdResult> {
+    await this.gpLoaded;
+    return (await this.gpSdk!.ads![kind]!()) ?? { success: false };
   }
 
   private async requestY8Ad(type: 'next' | 'reward', name: string): Promise<RewardedAdResult> {

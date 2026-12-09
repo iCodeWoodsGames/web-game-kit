@@ -113,6 +113,23 @@ test('Y8 is async, has public app/optional ad IDs and no telemetry; Game Jolt is
   assert.ok(!readZipHtml(gj.zipPath).includes('y8.min.js'));
 });
 
+test('GamePix loads its SDK synchronously in manual lifecycle before the game, with no analytics or Y8 config', (t) => {
+  withoutAnalyticsEnv(t);
+  const labels = captureLabels(t);
+  const root = game(t, { config: { portals: ['gamepix'] }, env: 'GA_GAME_KEY=shared\nGA_SECRET_KEY=secret' });
+  const [gamepix] = packPortals(root);
+  const html = readZipHtml(gamepix.zipPath);
+  assert.match(html, /__PORTAL_TARGET__="gamepix"/);
+  const sdkTag = '<script src="https://integration.gamepix.com/sdk/v3/gamepix.sdk.js"></script>';
+  assert.ok(html.includes(sdkTag), 'no async: the SDK must sync localStorage before the game reads it');
+  assert.ok(html.indexOf('window.GamePixConfig={lifecycle:"manual"}') < html.indexOf(sdkTag));
+  assert.ok(html.indexOf(sdkTag) < html.indexOf('type="module"'));
+  assert.ok(!html.includes('__ANALYTICS_CONFIG__') && !html.includes('__Y8_CONFIG__'));
+  assert.equal(gamepix.analytics, null);
+  assert.deepEqual(labels(), ['local-only']);
+  assert.match(gamepix.zipPath, /sample-game-v2\.1\.0-gamepix\.zip$/);
+});
+
 test('packing preserves CSP before injected scripts and supports a head without game scripts', (t) => {
   withoutAnalyticsEnv(t);
   captureLabels(t);
@@ -129,7 +146,7 @@ test('packing preserves CSP before injected scripts and supports a head without 
 test('pack audits restrictive builds and removes staging files on rejection', (t) => {
   withoutAnalyticsEnv(t);
   captureLabels(t);
-  for (const portal of ['poki', 'y8']) {
+  for (const portal of ['poki', 'y8', 'gamepix']) {
     const root = game(t, { config: { portals: [portal] } });
     writeFileSync(path.join(root, 'dist', 'assets', 'app.js'), 'fetch("https://tracker.example/events")');
     assert.throws(() => packPortals(root), /external-request audit rejected/);
@@ -159,7 +176,7 @@ test('per-portal build folders separate a no-links Y8 bundle from link-enabled s
 
 test('external-request allow-list is portal-specific and catches escaped and protocol-relative URLs', () => {
   auditExternalRequests('fetch("https://any.example/path")', 'itch');
-  for (const portal of ['y8', 'poki']) {
+  for (const portal of ['y8', 'poki', 'gamepix']) {
     auditExternalRequests('const local="./assets/main.js"; <svg xmlns="http://www.w3.org/2000/svg">', portal);
     // React DOM's namespace constants: identifiers, not requests.
     auditExternalRequests(
@@ -174,6 +191,8 @@ test('external-request allow-list is portal-specific and catches escaped and pro
   }
   auditExternalRequests('src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js"', 'poki');
   auditExternalRequests('src="https://cdn.y8.com/minimal-sdk/2-0/y8.min.js"', 'y8');
+  auditExternalRequests('src="https://integration.gamepix.com/sdk/v3/gamepix.sdk.js"', 'gamepix');
+  assert.throws(() => auditExternalRequests('src="https://integration.gamepix.com/sdk/v3/gamepix.sdk.js"', 'y8'), /rejected/);
 });
 
 test('CrazyGames enforces file, total and initial-download limits including mobile homepage mode', (t) => {

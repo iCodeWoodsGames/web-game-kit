@@ -10,6 +10,10 @@ import { cpSync, existsSync, mkdirSync, readFileSync, readdirSync, realpathSync,
 import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
+const GAMEPIX_SDK_URL = 'https://integration.gamepix.com/sdk/v3/gamepix.sdk.js';
+
+// Async tags let a branded splash paint first. GamePix is the exception: its SDK syncs localStorage with the
+// GamePix Player and loses anything written before it loads, so it loads synchronously, ahead of the game.
 const SDK_TAGS = {
   itch: '',
   gamejolt: '',
@@ -17,6 +21,13 @@ const SDK_TAGS = {
   crazygames: '    <script src="https://sdk.crazygames.com/crazygames-sdk-v3.js" async></script>',
   poki: '    <script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js" async></script>',
   playhop: '    <script src="/sdk.js" async></script>',
+  gamepix: `    <script>window.GamePixConfig={lifecycle:"manual"};</script>\n    <script src="${GAMEPIX_SDK_URL}"></script>`,
+};
+
+const AUDIT_ALLOWED = {
+  poki: new Set(['https://game-cdn.poki.com/scripts/v2/poki-sdk.js']),
+  y8: new Set(['https://cdn.y8.com/minimal-sdk/2-0/y8.min.js']),
+  gamepix: new Set([GAMEPIX_SDK_URL]),
 };
 
 function parseArgs(argv) {
@@ -61,6 +72,7 @@ function loadAnalyticsEnv(root, pokiZeroExternal) {
     crazygames: gaFor('CRAZYGAMES'),
     gamejolt: gaFor('GAMEJOLT'),
     y8: null,
+    gamepix: null,
     poki: pokiZeroExternal ? null : gaFor('POKI'),
     playhop: ymId > 0 ? { ymCounterId: ymId } : null,
   };
@@ -104,10 +116,8 @@ const W3C_NAMESPACES = new Set([
 ]);
 
 export function auditExternalRequests(text, portal) {
-  if (portal !== 'poki' && portal !== 'y8') return;
-  const allowed = portal === 'poki'
-    ? new Set(['https://game-cdn.poki.com/scripts/v2/poki-sdk.js'])
-    : new Set(['https://cdn.y8.com/minimal-sdk/2-0/y8.min.js']);
+  const allowed = AUDIT_ALLOWED[portal];
+  if (!allowed) return;
   const normalized = text.replace(/\\\//g, '/');
   const urls = normalized.match(/(?:https?:)?\/\/[A-Za-z0-9][^\s"'`<>\\){}]*/g) ?? [];
   for (const url of urls) {
