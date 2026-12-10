@@ -11,6 +11,7 @@ type Callbacks = Record<string, (arg?: unknown) => void>;
 /** A bridge initialised on a page whose `window` is `win` (where the portal SDK globals live). */
 async function bridgeOn(t: TestContext, win: Record<string, unknown>, opts?: PortalBridgeOptions): Promise<PortalBridge> {
   stubGlobals(t, { window: win });
+  if (win.GamePix) t.mock.method(performance, 'now', () => gpClock);
   const bridge = new PortalBridge(opts);
   await bridge.init();
   return bridge;
@@ -897,6 +898,9 @@ test('submitLeaderboardScore sends whole positive scores to the Playhop leaderbo
   assert.doesNotThrow(() => poki.submitLeaderboardScore(10));
 });
 
+/** The GamePix tests' clock (performance.now): a shown ad plays for 15 s, a no-fill answers after 1.5 s. */
+let gpClock = 0;
+
 /** A GamePix SDK v3 fake: records calls, lets a test fire Player events and decides each ad's result. */
 function gamePixFake(overrides: Record<string, unknown> = {}) {
   const log: string[] = [];
@@ -904,12 +908,14 @@ function gamePixFake(overrides: Record<string, unknown> = {}) {
   const fire = (event: string) => (handlers[event] ?? []).forEach((handler) => handler());
   let adResult: () => Promise<unknown> = async () => ({ success: true });
   let filled = true;
+  let pauses = true;
   const ad = (kind: string) => async () => {
     log.push(kind);
-    // The real Player pauses the game around an ad it shows, on top of the bridge's own pause; a no-fill sends nothing.
-    if (filled) fire('pause');
+    // Like the live SDK, pause and resume come around every call, a no-fill included; only the time tells them apart.
+    if (pauses) fire('pause');
     const result = await adResult();
-    if (filled) fire('resume');
+    gpClock += filled ? 15_000 : 1_500;
+    if (pauses) fire('resume');
     return result;
   };
   const sdk = {
@@ -927,6 +933,7 @@ function gamePixFake(overrides: Record<string, unknown> = {}) {
     sdk, log, fire,
     setAd: (next: () => Promise<unknown>) => { adResult = next; },
     setFilled: (next: boolean) => { filled = next; },
+    setPauses: (next: boolean) => { pauses = next; },
   };
 }
 
@@ -1036,7 +1043,7 @@ test('GamePix rewarded ads wait for loaded(), reward only on success and pause t
   assert.equal(gp.log.filter((entry) => entry === 'gameStart').length, 6, 'gameplay resumes after every ad');
 });
 
-test('a GamePix rewarded ad the Player never showed (no fill) is unavailable and tracked as nofill, not a skip', async (t) => {
+test('a GamePix rewarded ad the Player never showed (no fill: pause and resume within 1.5 s) is unavailable and tracked as nofill, not a skip', async (t) => {
   const gp = gamePixFake();
   const spy = funnelSpy();
   const bridge = await bridgeOn(t, { GamePix: gp.sdk }, { analytics: spy.analytics });
@@ -1059,13 +1066,17 @@ test('a GamePix rewarded ad the Player never showed (no fill) is unavailable and
 
   gp.setFilled(true);
   assert.deepEqual(await bridge.requestRewardedAd('boost'), { rewarded: false, reason: 'cancelled' });
+  // A long call without any pause showed nothing either.
+  gp.setPauses(false);
+  assert.deepEqual(await bridge.requestRewardedAd('boost'), { rewarded: false, reason: 'unavailable' });
   assert.deepEqual(spy.events, [
     'boost:start', 'boost:nofill', 'boost:start', 'boost:nofill', 'boost:start', 'boost:error',
     'boost:start', 'boost:complete', 'boost:start', 'boost:nofill', 'boost:start', 'boost:skip',
+    'boost:start', 'boost:nofill',
   ]);
 });
 
-test('a GamePix interstitial that completes without the Player pausing counts as not shown but still paces', async (t) => {
+test('a GamePix interstitial that completes in a no-fill blink counts as not shown but still paces', async (t) => {
   const gp = gamePixFake();
   const bridge = await bridgeOn(t, { GamePix: gp.sdk });
   bridge.signalReady();

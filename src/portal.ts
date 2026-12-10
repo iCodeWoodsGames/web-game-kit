@@ -148,6 +148,9 @@ export function detectLangFromCode(raw: string | null | undefined): KitLang {
   return 'en';
 }
 
+/** Shortest GamePix ad call that can have shown an ad; the live Player answers a no-fill in about 1.5 s. */
+const GAMEPIX_MIN_AD_MS = 4000;
+
 const memoryStore = new Map<string, string>();
 const memorySession = new Map<string, string>();
 
@@ -797,12 +800,16 @@ export class PortalBridge<TIap extends string = string> {
     return shown;
   }
 
-  /** Runs one GamePix ad; `shown` says whether the Player paused the game meanwhile, the only sign an ad appeared. */
+  /**
+   * Runs one GamePix ad. The SDK sends `pause` and `resume` around every call, filled or not, so `shown` needs the pause
+   * and a call that lasted at least GAMEPIX_MIN_AD_MS: a no-fill resolves after about 1.5 s (live Player, 2026-12-10).
+   */
   private async gamePixAd(kind: 'reward' | 'interstitial'): Promise<GamePixAdResult & { shown: boolean }> {
     await this.gpLoaded;
     this.gpPauseSeen = false;
+    const started = performance.now();
     const res = (await this.gpSdk!.ads![kind]!()) ?? { success: false };
-    return { ...res, shown: this.gpPauseSeen };
+    return { ...res, shown: this.gpPauseSeen && performance.now() - started >= GAMEPIX_MIN_AD_MS };
   }
 
   private async requestY8Ad(type: 'next' | 'reward', name: string): Promise<RewardedAdResult> {

@@ -289,7 +289,10 @@ export declare class PortalBridge<TIap extends string = string> {
         noAds?: boolean;
         nowMs?: number;
     }): Promise<boolean>;
-    /** Runs one GamePix ad; `shown` says whether the Player paused the game meanwhile, the only sign an ad appeared. */
+    /**
+     * Runs one GamePix ad. The SDK sends `pause` and `resume` around every call, filled or not, so `shown` needs the pause
+     * and a call that lasted at least GAMEPIX_MIN_AD_MS: a no-fill resolves after about 1.5 s (live Player, 2026-12-10).
+     */
     private gamePixAd;
     private requestY8Ad;
     purchaseIap(productId: TIap): Promise<boolean>;
