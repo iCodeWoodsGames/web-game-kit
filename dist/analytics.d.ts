@@ -1,6 +1,6 @@
 import type { KitLang, PortalProvider, PortalTarget } from './portal.js';
 export type AnalyticsBackend = 'gameanalytics' | 'yandex_metrica' | 'none';
-export type AnalyticsAdStage = 'impression' | 'start' | 'complete' | 'skip' | 'error' | 'blocked';
+export type AnalyticsAdStage = 'impression' | 'start' | 'complete' | 'skip' | 'nofill' | 'error' | 'blocked';
 export type ClientErrorType = 'pageerror' | 'unhandledrejection' | 'webgl_lost' | 'react_error' | 'runtime';
 export interface AnalyticsConfig {
     gaGameKey?: string;

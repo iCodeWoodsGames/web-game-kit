@@ -903,12 +903,13 @@ function gamePixFake(overrides: Record<string, unknown> = {}) {
   const handlers: Record<string, Array<() => void>> = {};
   const fire = (event: string) => (handlers[event] ?? []).forEach((handler) => handler());
   let adResult: () => Promise<unknown> = async () => ({ success: true });
+  let filled = true;
   const ad = (kind: string) => async () => {
     log.push(kind);
-    // The real SDK pauses the game around an ad itself, on top of the bridge's own pause.
-    fire('pause');
+    // The real Player pauses the game around an ad it shows, on top of the bridge's own pause; a no-fill sends nothing.
+    if (filled) fire('pause');
     const result = await adResult();
-    fire('resume');
+    if (filled) fire('resume');
     return result;
   };
   const sdk = {
@@ -922,7 +923,11 @@ function gamePixFake(overrides: Record<string, unknown> = {}) {
     ads: { reward: ad('reward'), interstitial: ad('interstitial') },
     ...overrides,
   };
-  return { sdk, log, fire, setAd: (next: () => Promise<unknown>) => { adResult = next; } };
+  return {
+    sdk, log, fire,
+    setAd: (next: () => Promise<unknown>) => { adResult = next; },
+    setFilled: (next: boolean) => { filled = next; },
+  };
 }
 
 test('GamePix init goes live with a kit language only when the Player picks one the kit has', async (t) => {
@@ -1029,6 +1034,47 @@ test('GamePix rewarded ads wait for loaded(), reward only on success and pause t
     'boost:start', 'boost:skip', 'boost:start', 'boost:error',
   ]);
   assert.equal(gp.log.filter((entry) => entry === 'gameStart').length, 6, 'gameplay resumes after every ad');
+});
+
+test('a GamePix rewarded ad the Player never showed (no fill) is unavailable and tracked as nofill, not a skip', async (t) => {
+  const gp = gamePixFake();
+  const spy = funnelSpy();
+  const bridge = await bridgeOn(t, { GamePix: gp.sdk }, { analytics: spy.analytics });
+  bridge.signalReady();
+  gp.setFilled(false);
+  gp.setAd(async () => ({ success: false }));
+  assert.deepEqual(await bridge.requestRewardedAd('boost'), { rewarded: false, reason: 'unavailable' });
+  gp.setAd(async () => undefined);
+  assert.deepEqual(await bridge.requestRewardedAd('boost'), { rewarded: false, reason: 'unavailable' });
+  gp.setAd(async () => ({ success: false, message: 'Player not found' }));
+  assert.deepEqual(await bridge.requestRewardedAd('boost'), { rewarded: false, reason: 'error' });
+  gp.setAd(async () => ({ success: true }));
+  assert.deepEqual(await bridge.requestRewardedAd('boost'), { rewarded: true, reason: 'completed' }, 'a success always rewards');
+
+  // A pause from an earlier ad or overlay does not mark the next no-fill as shown.
+  gp.fire('pause');
+  gp.fire('resume');
+  gp.setAd(async () => ({ success: false }));
+  assert.deepEqual(await bridge.requestRewardedAd('boost'), { rewarded: false, reason: 'unavailable' });
+
+  gp.setFilled(true);
+  assert.deepEqual(await bridge.requestRewardedAd('boost'), { rewarded: false, reason: 'cancelled' });
+  assert.deepEqual(spy.events, [
+    'boost:start', 'boost:nofill', 'boost:start', 'boost:nofill', 'boost:start', 'boost:error',
+    'boost:start', 'boost:complete', 'boost:start', 'boost:nofill', 'boost:start', 'boost:skip',
+  ]);
+});
+
+test('a GamePix interstitial that completes without the Player pausing counts as not shown but still paces', async (t) => {
+  const gp = gamePixFake();
+  const bridge = await bridgeOn(t, { GamePix: gp.sdk });
+  bridge.signalReady();
+  gp.setFilled(false);
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_000_000 }), false);
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_100_000 }), false);
+  assert.equal(gp.log.filter((entry) => entry === 'interstitial').length, 1, 'the cooldown runs from the unshown flow');
+  gp.setFilled(true);
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_185_000 }), true);
 });
 
 test('GamePix midgames count only a successful interstitial and keep the 185 s client cooldown', async (t) => {

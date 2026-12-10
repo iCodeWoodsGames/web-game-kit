@@ -228,6 +228,7 @@ export declare class PortalBridge<TIap extends string = string> {
     private y8Sdk;
     private y8AdsEnabled;
     private gpSdk;
+    private gpPauseSeen;
     private gpLoaded;
     private paused;
     private hooks;
@@ -288,6 +289,7 @@ export declare class PortalBridge<TIap extends string = string> {
         noAds?: boolean;
         nowMs?: number;
     }): Promise<boolean>;
+    /** Runs one GamePix ad; `shown` says whether the Player paused the game meanwhile, the only sign an ad appeared. */
     private gamePixAd;
     private requestY8Ad;
     purchaseIap(productId: TIap): Promise<boolean>;

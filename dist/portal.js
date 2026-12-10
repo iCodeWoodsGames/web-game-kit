@@ -151,6 +151,7 @@ export class PortalBridge {
     y8Sdk = null;
     y8AdsEnabled = false;
     gpSdk = null;
+    gpPauseSeen = false;
     gpLoaded;
     paused = false;
     hooks = null;
@@ -301,7 +302,10 @@ export class PortalBridge {
             else if (window.GamePix) {
                 const gp = window.GamePix;
                 // GamePix may send pause or resume twice in a row (SDK and Player); setPaused only reports changes.
-                gp.events?.on?.('pause', () => this.setPaused(true));
+                gp.events?.on?.('pause', () => {
+                    this.gpPauseSeen = true;
+                    this.setPaused(true);
+                });
                 gp.events?.on?.('resume', () => this.setPaused(false));
                 this.gpSdk = gp;
                 this.provider = 'gamepix';
@@ -456,12 +460,13 @@ export class PortalBridge {
         if (wasPlaying)
             this.setGameplayActive(false);
         this.setPaused(true);
-        const finish = (res) => {
+        const finish = (res, missingApi = false) => {
             this.adInProgress = false;
             this.setPaused(false);
             if (wasPlaying)
                 this.setGameplayActive(true);
-            const stage = res.rewarded ? 'complete' : res.reason === 'cancelled' ? 'skip' : 'error';
+            const stage = res.rewarded ? 'complete' : res.reason === 'cancelled' ? 'skip' :
+                res.reason === 'unavailable' && !missingApi ? 'nofill' : 'error';
             this.analytics?.trackAd(placement, stage);
             return res;
         };
@@ -495,16 +500,17 @@ export class PortalBridge {
                 return finish({ rewarded: Boolean(ok), reason: ok ? 'completed' : 'cancelled' });
             }
             if (this.provider === 'gamepix' && this.gpSdk?.ads?.reward) {
-                const res = await withTimeout(this.gamePixAd('reward'), { success: false, message: 'timeout' }, this.adTimeoutMs);
-                // A plain `success: false` is a closed ad or no fill; a message means the request itself failed.
+                const res = await withTimeout(this.gamePixAd('reward'), { success: false, message: 'timeout', shown: false }, this.adTimeoutMs);
+                // SDK v3 answers both a closed ad and a no-fill with a plain `success: false`; only the Player's pause tells
+                // that an ad appeared. A message means the request itself failed.
                 return finish(res.success === true ? { rewarded: true, reason: 'completed' } :
-                    { rewarded: false, reason: res.message ? 'error' : 'cancelled' });
+                    { rewarded: false, reason: res.message ? 'error' : res.shown ? 'cancelled' : 'unavailable' });
             }
         }
         catch {
             return finish({ rewarded: false, reason: 'error' });
         }
-        return finish({ rewarded: false, reason: 'unavailable' });
+        return finish({ rewarded: false, reason: 'unavailable' }, true);
     }
     /** Asks the portal for an interstitial at a natural break. Resolves true only when the portal reports that an ad played. */
     async requestMidgameAd(opts) {
@@ -529,6 +535,7 @@ export class PortalBridge {
             this.setGameplayActive(false);
         this.setPaused(true);
         let shown = false;
+        let paced = false;
         try {
             if (this.provider === 'playhop' && this.yaSdk?.adv?.showFullscreenAdv) {
                 shown = await withTimeout(new Promise((resolve) => {
@@ -557,15 +564,17 @@ export class PortalBridge {
                 shown = started;
             }
             else if (this.provider === 'gamepix' && this.gpSdk?.ads?.interstitial) {
-                const res = await withTimeout(this.gamePixAd('interstitial'), { success: false }, this.adTimeoutMs);
-                shown = res.success === true;
+                const res = await withTimeout(this.gamePixAd('interstitial'), { success: false, shown: false }, this.adTimeoutMs);
+                // A completed flow without the Player's pause showed no ad; it still starts the cooldown, to stay polite.
+                paced = res.success === true;
+                shown = paced && res.shown;
             }
         }
         catch {
             shown = false;
         }
         finally {
-            if (shown)
+            if (shown || paced)
                 this.lastMidgameAt = opts?.nowMs ?? Date.now();
             this.adInProgress = false;
             this.setPaused(false);
@@ -575,9 +584,12 @@ export class PortalBridge {
         }
         return shown;
     }
+    /** Runs one GamePix ad; `shown` says whether the Player paused the game meanwhile, the only sign an ad appeared. */
     async gamePixAd(kind) {
         await this.gpLoaded;
-        return (await this.gpSdk.ads[kind]()) ?? { success: false };
+        this.gpPauseSeen = false;
+        const res = (await this.gpSdk.ads[kind]()) ?? { success: false };
+        return { ...res, shown: this.gpPauseSeen };
     }
     async requestY8Ad(type, name) {
         if (!this.y8AdsEnabled || !this.y8Sdk?.showAd)
