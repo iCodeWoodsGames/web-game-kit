@@ -1,7 +1,7 @@
 import type { PlatformAnalytics } from './analytics.js';
 
-export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'standalone';
-export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamejolt' | 'itch' | 'dev';
+export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | '4399' | 'standalone';
+export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | '4399' | 'gamejolt' | 'itch' | 'dev';
 export type KitLang = 'en' | 'zh' | 'ru' | 'es' | 'pt';
 
 export interface RewardedAdResult {
@@ -110,6 +110,15 @@ interface GamePixAdResult {
   message?: string;
 }
 
+/**
+ * 4399 open platform H5 API (https://open.4399.cn/docs/h5mini/api/rewardad.md). Its loader defines `window.h5api` with
+ * stubs at once and fills in the ad calls when its own script arrives, so they are looked up at call time.
+ */
+interface H5Api4399 {
+  playAd?: (callback: (status: { code: number; message?: string }) => void) => void;
+  playInterstitialAd?: () => void;
+}
+
 /** GamePix SDK v3 (https://partners.gamepix.com/sdk/doc/javascript), loaded with `GamePixConfig.lifecycle = 'manual'`. */
 interface GamePixSDK {
   lang?: () => string;
@@ -136,6 +145,7 @@ declare global {
     y8?: { sdk: () => Y8SDK; emitReadyEvent: () => void };
     __Y8_CONFIG__?: Y8Config;
     GamePix?: GamePixSDK;
+    h5api?: H5Api4399;
   }
 }
 
@@ -394,13 +404,15 @@ export class PortalBridge<TIap extends string = string> {
   hasLiveAds(): boolean {
     return this.provider === 'crazygames' || this.provider === 'playhop' || this.provider === 'poki' ||
       this.provider === 'gamepix' ||
+      (this.provider === '4399' && typeof window.h5api?.playAd === 'function') ||
       (this.provider === 'y8' && this.y8AdsEnabled);
   }
 
   /** True when built for an ad portal, or when a live ad SDK is active. */
   supportsAds(): boolean {
     const t = this.getTarget();
-    return this.hasLiveAds() || t === 'crazygames' || t === 'playhop' || t === 'poki' || t === 'gamepix' || t === 'dev' ||
+    return this.hasLiveAds() || t === 'crazygames' || t === 'playhop' || t === 'poki' || t === 'gamepix' || t === '4399' ||
+      t === 'dev' ||
       (t === 'y8' && Boolean((this.y8Config ?? (typeof window === 'undefined' ? undefined : window.__Y8_CONFIG__))?.gameId));
   }
 
@@ -442,6 +454,13 @@ export class PortalBridge<TIap extends string = string> {
             if (ok) this.hooks?.onLateSdkReady?.(this.provider);
           });
         }
+        return null;
+      }
+      if (target === '4399') {
+        // The h5api loader runs before the game (no wait); ads stay unavailable until 4399 opens them for the game.
+        if (!window.h5api) return null;
+        this.provider = '4399';
+        this.sdkReady = true;
         return null;
       }
       if (target === 'crazygames' || target === 'poki' || target === 'playhop' || target === 'gamepix') {
@@ -714,6 +733,24 @@ export class PortalBridge<TIap extends string = string> {
         return finish(res.success === true ? { rewarded: true, reason: 'completed' } :
           { rewarded: false, reason: res.message ? 'error' : res.shown ? 'cancelled' : 'unavailable' });
       }
+
+      const playAd = this.provider === '4399' ? window.h5api?.playAd : undefined;
+      if (playAd) {
+        const res = await withTimeout<RewardedAdResult>(
+          new Promise<RewardedAdResult>((resolve) => {
+            let started = false;
+            playAd((status) => {
+              if (status.code === 10000) started = true;
+              // 10001 = watched to the end; any other code (ads not opened, blocked, closed early) ends the flow.
+              else resolve(status.code === 10001 ? { rewarded: true, reason: 'completed' } :
+                { rewarded: false, reason: started ? 'cancelled' : 'unavailable' });
+            });
+          }),
+          { rewarded: false, reason: 'error' },
+          this.adTimeoutMs,
+        );
+        return finish(res);
+      }
     } catch {
       return finish({ rewarded: false, reason: 'error' });
     }
@@ -782,6 +819,10 @@ export class PortalBridge<TIap extends string = string> {
           this.adTimeoutMs,
         );
         shown = started;
+      } else if (this.provider === '4399' && window.h5api?.playInterstitialAd) {
+        // 4399's interstitial call reports nothing back: it only starts the cooldown and never counts as shown.
+        window.h5api.playInterstitialAd();
+        paced = true;
       } else if (this.provider === 'gamepix' && this.gpSdk?.ads?.interstitial) {
         const res = await withTimeout(this.gamePixAd('interstitial'), { success: false, shown: false }, this.adTimeoutMs);
         // A completed flow without the Player's pause showed no ad; it still starts the cooldown, to stay polite.

@@ -59,6 +59,8 @@ test('sending is off on Y8, GamePix, Playhop, strict Poki and local dev; on for 
   assert.equal(supportsFeedbackSend('crazygames', 'y8'), false);
   assert.equal(supportsFeedbackSend('gamepix', 'standalone'), false);
   assert.equal(supportsFeedbackSend('itch', 'gamepix'), false);
+  assert.equal(supportsFeedbackSend('4399', 'standalone'), false);
+  assert.equal(supportsFeedbackSend('itch', '4399'), false);
   assert.equal(supportsFeedbackSend('playhop', 'playhop'), false);
   assert.equal(supportsFeedbackSend('itch', 'playhop'), false);
   assert.equal(supportsFeedbackSend('poki', 'poki'), false);

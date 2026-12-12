@@ -1108,3 +1108,71 @@ test('GamePix midgames count only a successful interstitial and keep the 185 s c
   assert.equal(await stalled, false);
   assert.equal(bridge.adInProgress, false);
 });
+
+/** A 4399 page: the h5api loader's stubs, plus the ad calls once its API script has arrived (`ads`). */
+function h5apiFake(ads = true) {
+  const calls: string[] = [];
+  let answer: (cb: (status: { code: number }) => void) => void = (cb) => {
+    cb({ code: 10000 });
+    cb({ code: 10001 });
+  };
+  const api: Record<string, unknown> = { initGame: () => {}, progress: () => {} };
+  if (ads) {
+    api.playAd = (cb: (status: { code: number }) => void) => {
+      calls.push('playAd');
+      answer(cb);
+    };
+    api.playInterstitialAd = () => calls.push('interstitial');
+  }
+  return { api, calls, setAnswer: (fn: typeof answer) => { answer = fn; } };
+}
+
+test('a 4399 build attaches to h5api at once, has no links and pays a reward only for a watched ad', async (t) => {
+  const h5 = h5apiFake();
+  const paused: boolean[] = [];
+  const { events, analytics } = funnelSpy();
+  const bridge = await bridgeOn(t, { __PORTAL_TARGET__: '4399', h5api: h5.api }, { analytics });
+  bridge.setHooks({ onAdPause: (p: boolean) => paused.push(p) } as never);
+  assert.deepEqual([bridge.provider, bridge.sdkReady, bridge.hasLiveAds(), bridge.isAdBlocked()], ['4399', true, true, false]);
+  assert.equal(bridge.supportsExternalLinks(), false);
+  assert.equal(bridge.pacesAdsItself(), false);
+  assert.deepEqual(await bridge.requestRewardedAd('cash'), { rewarded: true, reason: 'completed' });
+  assert.deepEqual(paused, [true, false]);
+  h5.setAnswer((cb) => {
+    cb({ code: 10000 });
+    cb({ code: 20002 });
+  });
+  assert.deepEqual(await bridge.requestRewardedAd('cash'), { rewarded: false, reason: 'cancelled' });
+  h5.setAnswer((cb) => cb({ code: 20001 }));
+  assert.deepEqual(await bridge.requestRewardedAd('cash'), { rewarded: false, reason: 'unavailable' }, 'ads not opened yet');
+  assert.deepEqual(events, ['cash:start', 'cash:complete', 'cash:start', 'cash:skip', 'cash:start', 'cash:nofill']);
+
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  h5.setAnswer(() => {});
+  const stalled = bridge.requestRewardedAd('cash');
+  await settle();
+  t.mock.timers.tick(35_000);
+  assert.deepEqual(await stalled, { rewarded: false, reason: 'error' });
+  assert.equal(bridge.adInProgress, false);
+});
+
+test('4399 interstitials fire and forget: never counted as shown, but they start the client cooldown', async (t) => {
+  const h5 = h5apiFake();
+  const bridge = await bridgeOn(t, { __PORTAL_TARGET__: '4399', h5api: h5.api });
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_000_000 }), false);
+  assert.equal(await bridge.requestMidgameAd({ nowMs: 1_184_999 }), false);
+  assert.deepEqual(h5.calls, ['interstitial']);
+  await bridge.requestMidgameAd({ nowMs: 1_185_000 });
+  assert.deepEqual(h5.calls, ['interstitial', 'interstitial']);
+});
+
+test('4399 before its ads are wired, or with h5api blocked, stays playable and ad-free', async (t) => {
+  const stubsOnly = await bridgeOn(t, { __PORTAL_TARGET__: '4399', h5api: h5apiFake(false).api });
+  assert.deepEqual([stubsOnly.provider, stubsOnly.supportsAds(), stubsOnly.hasLiveAds()], ['4399', true, false]);
+  assert.deepEqual(await stubsOnly.requestRewardedAd('cash'), { rewarded: false, reason: 'unavailable' });
+  assert.equal(await stubsOnly.requestMidgameAd({ nowMs: 1 }), false);
+
+  const blocked = await bridgeOn(t, { __PORTAL_TARGET__: '4399' });
+  assert.deepEqual([blocked.provider, blocked.sdkReady, blocked.isAdBlocked()], ['standalone', false, true]);
+  assert.deepEqual(await blocked.requestRewardedAd('cash'), { rewarded: false, reason: 'blocked' });
+});

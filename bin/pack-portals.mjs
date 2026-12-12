@@ -11,6 +11,8 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const GAMEPIX_SDK_URL = 'https://integration.gamepix.com/sdk/v3/gamepix.sdk.js';
+// 4399's loader (https://open.4399.cn/docs/h5mini/api/rewardad.md) defines window.h5api synchronously, then loads its API.
+const H5API_4399_URL = 'https://h.api.4399.com/h5mini-2.0/h5api-interface.php';
 
 // Async tags let a branded splash paint first. GamePix is the exception: its SDK syncs localStorage with the
 // GamePix Player and loses anything written before it loads, so it loads synchronously, ahead of the game.
@@ -22,12 +24,14 @@ const SDK_TAGS = {
   poki: '    <script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js" async></script>',
   playhop: '    <script src="/sdk.js" async></script>',
   gamepix: `    <script>window.GamePixConfig={lifecycle:"manual"};</script>\n    <script src="${GAMEPIX_SDK_URL}"></script>`,
+  4399: `    <script src="${H5API_4399_URL}"></script>`,
 };
 
 const AUDIT_ALLOWED = {
   poki: new Set(['https://game-cdn.poki.com/scripts/v2/poki-sdk.js']),
   y8: new Set(['https://cdn.y8.com/minimal-sdk/2-0/y8.min.js']),
   gamepix: new Set([GAMEPIX_SDK_URL]),
+  4399: new Set([H5API_4399_URL]),
 };
 
 function parseArgs(argv) {
@@ -73,6 +77,7 @@ function loadAnalyticsEnv(root, pokiZeroExternal) {
     gamejolt: gaFor('GAMEJOLT'),
     y8: null,
     gamepix: null,
+    4399: null,
     poki: pokiZeroExternal ? null : gaFor('POKI'),
     playhop: ymId > 0 ? { ymCounterId: ymId } : null,
   };

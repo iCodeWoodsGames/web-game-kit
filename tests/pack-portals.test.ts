@@ -130,6 +130,22 @@ test('GamePix loads its SDK synchronously in manual lifecycle before the game, w
   assert.match(gamepix.zipPath, /sample-game-v2\.1\.0-gamepix\.zip$/);
 });
 
+test('4399 loads h5api synchronously before the game, with no analytics, and its audit allows only that loader', (t) => {
+  withoutAnalyticsEnv(t);
+  const labels = captureLabels(t);
+  const root = game(t, { config: { portals: ['4399'] }, env: 'GA_GAME_KEY=shared\nGA_SECRET_KEY=secret' });
+  const [build] = packPortals(root);
+  const html = readZipHtml(build.zipPath);
+  const sdkTag = '<script src="https://h.api.4399.com/h5mini-2.0/h5api-interface.php"></script>';
+  assert.match(html, /__PORTAL_TARGET__="4399"/);
+  assert.ok(html.indexOf(sdkTag) > 0 && html.indexOf(sdkTag) < html.indexOf('type="module"'));
+  assert.ok(!html.includes('__ANALYTICS_CONFIG__'));
+  assert.equal(build.analytics, null);
+  assert.deepEqual(labels(), ['local-only']);
+  auditExternalRequests(sdkTag, '4399');
+  assert.throws(() => auditExternalRequests('fetch("https://cloud.umami.is/api/send")', '4399'), /4399 external-request audit rejected/);
+});
+
 test('packing preserves CSP before injected scripts and supports a head without game scripts', (t) => {
   withoutAnalyticsEnv(t);
   captureLabels(t);

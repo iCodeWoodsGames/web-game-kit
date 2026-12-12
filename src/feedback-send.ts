@@ -55,6 +55,7 @@ export function supportsFeedbackSend(
 ): boolean {
   if (target === 'y8' || provider === 'y8') return false;
   if (target === 'gamepix' || provider === 'gamepix') return false;
+  if (target === '4399' || provider === '4399') return false;
   if (target === 'playhop' || provider === 'playhop') return false;
   if (target === 'poki' || provider === 'poki') return opts?.pokiZeroExternal === false;
   if (target === 'dev') return opts?.allowDev === true;

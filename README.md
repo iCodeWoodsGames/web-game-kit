@@ -111,6 +111,10 @@ Y8, GamePix and strict Poki builds reject literal external URLs (including escap
 
 When the shared game bundle contains link-enabled feedback or analytics code, create a genuinely separate no-links/no-telemetry Y8 build at compile time. Set `"portalDistDirs": {"y8": "dist-y8"}` to package that build while the other targets use `distDir` (default `dist`). The same map supports a separately sanitized legacy Poki build. Runtime target checks alone do not remove URL literals and will not satisfy the conservative audit.
 
+### 4399 (opt-in)
+
+Add `"4399"` to `portals` for the 4399 open platform's H5小游戏. The packer loads 4399's h5api loader (`https://h.api.4399.com/h5mini-2.0/h5api-interface.php`) synchronously before the game, injects no analytics config, and runs the fail-closed URL audit with only that loader allowed. A 4399 build filed as 单机 promises never to reach the network, so point `portalDistDirs["4399"]` at a bundle with no telemetry, feedback sending or links; the bridge also keeps analytics and feedback sending off on this target. `init()` attaches at once when `window.h5api` exists (no wait); without it the game runs standalone and ad-blocked. `requestRewardedAd()` calls `h5api.playAd`: code `10001` rewards, an ad that started (`10000`) and then ends with another code is `cancelled`, any other answer is `unavailable` (ads not yet opened by 4399 business, or blocked). `requestMidgameAd()` calls `h5api.playInterstitialAd()`, which reports nothing back: it returns false and starts `midgameCooldownMs`. Ask only at natural breaks (pause, result screens), never while loading, exiting or playing.
+
 ## Player analytics controls
 
 ```ts
@@ -160,6 +164,10 @@ if (sender.enabled) {
 - **Privacy text**: say that a typed message is sent only when the player presses Send, and name Umami.
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
+
+## Upgrade from v1.7.3
+
+Install the v1.8.0 tag. New opt-in `4399` portal target (above); nothing changes for the other targets.
 
 ## Upgrade from v1.7.2
 

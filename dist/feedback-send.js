@@ -44,6 +44,8 @@ export function supportsFeedbackSend(target, provider, opts) {
         return false;
     if (target === 'gamepix' || provider === 'gamepix')
         return false;
+    if (target === '4399' || provider === '4399')
+        return false;
     if (target === 'playhop' || provider === 'playhop')
         return false;
     if (target === 'poki' || provider === 'poki')

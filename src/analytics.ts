@@ -45,8 +45,9 @@ export function resolveAnalyticsBackend(
 ): AnalyticsBackend {
   if (!cfg || cfg.disabled) return 'none';
   if (opts?.isE2e && !opts?.forceTestAnalytics) return 'none';
-  // Y8 builds are reach-only, and GamePix bans external analytics: no third-party telemetry or outbound links.
+  // Y8 builds are reach-only, GamePix bans external analytics and a 4399 单机 build must never reach the network.
   if (target === 'y8' || provider === 'y8' || target === 'gamepix' || provider === 'gamepix') return 'none';
+  if (target === '4399' || provider === '4399') return 'none';
 
   const pokiZero = opts?.pokiZeroExternal ?? true;
   if (pokiZero && (target === 'poki' || provider === 'poki')) {

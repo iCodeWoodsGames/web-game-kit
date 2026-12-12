@@ -110,6 +110,8 @@ test('resolveAnalyticsBackend sends nothing without a usable config', () => {
   assert.equal(resolveAnalyticsBackend('itch', 'y8', GA), 'none');
   assert.equal(resolveAnalyticsBackend('gamepix', 'standalone', GA), 'none', 'GamePix bans external analytics');
   assert.equal(resolveAnalyticsBackend('itch', 'gamepix', GA), 'none');
+  assert.equal(resolveAnalyticsBackend('4399', 'standalone', GA), 'none', 'a 4399 单机 build never reaches the network');
+  assert.equal(resolveAnalyticsBackend('itch', '4399', GA), 'none');
   assert.equal(resolveAnalyticsBackend('gamejolt', 'standalone', GA), 'gameanalytics');
 });
 

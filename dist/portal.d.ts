@@ -1,6 +1,6 @@
 import type { PlatformAnalytics } from './analytics.js';
-export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'standalone';
-export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamejolt' | 'itch' | 'dev';
+export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | '4399' | 'standalone';
+export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | '4399' | 'gamejolt' | 'itch' | 'dev';
 export type KitLang = 'en' | 'zh' | 'ru' | 'es' | 'pt';
 export interface RewardedAdResult {
     rewarded: boolean;
@@ -120,6 +120,17 @@ interface GamePixAdResult {
     success?: boolean;
     message?: string;
 }
+/**
+ * 4399 open platform H5 API (https://open.4399.cn/docs/h5mini/api/rewardad.md). Its loader defines `window.h5api` with
+ * stubs at once and fills in the ad calls when its own script arrives, so they are looked up at call time.
+ */
+interface H5Api4399 {
+    playAd?: (callback: (status: {
+        code: number;
+        message?: string;
+    }) => void) => void;
+    playInterstitialAd?: () => void;
+}
 /** GamePix SDK v3 (https://partners.gamepix.com/sdk/doc/javascript), loaded with `GamePixConfig.lifecycle = 'manual'`. */
 interface GamePixSDK {
     lang?: () => string;
@@ -154,6 +165,7 @@ declare global {
         };
         __Y8_CONFIG__?: Y8Config;
         GamePix?: GamePixSDK;
+        h5api?: H5Api4399;
     }
 }
 export declare function detectLangFromCode(raw: string | null | undefined): KitLang;
