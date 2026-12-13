@@ -17,7 +17,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.6.0
+npm install github:iCodeWoodsGames/web-game-kit#v1.8.0
 ```
 
 ## Quickstart
@@ -172,7 +172,7 @@ if (sender.enabled) {
 
 ## Upgrade from v1.7.3
 
-Install the first release after v1.7.3. New opt-in `gamedistribution` and `gamemonetize` targets (web-game-kit#11): add them to `portals` with their `gameId` and handle `onAdPause` as for GamePix. `setHooks()` now calls `onAdPause(true)` at once when the game is already paused by an ad or SDK. No other game code changes.
+Install the v1.8.0 tag. New opt-in `gamedistribution` and `gamemonetize` targets (web-game-kit#11): add them to `portals` with their `gameId` and handle `onAdPause` as for GamePix. `setHooks()` now calls `onAdPause(true)` at once when the game is already paused by an ad or SDK. No other game code changes.
 
 ## Upgrade from v1.7.2
 
