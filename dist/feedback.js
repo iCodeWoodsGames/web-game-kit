@@ -180,11 +180,13 @@ export const FEEDBACK_FORM_STRINGS = {
 export function getFeedbackFormStrings(lang) {
     return FEEDBACK_FORM_STRINGS[lang] ?? FEEDBACK_FORM_STRINGS.en;
 }
-/** Strictly disables outbound links on Y8, GamePix and other ad portals. */
+/** Strictly disables outbound links on Y8, GamePix, GameDistribution and other ad portals; GameMonetize allows them. */
 export function supportsExternalLinks(target, provider) {
+    if (provider === 'gamemonetize')
+        return true;
     if (provider !== 'standalone')
         return false;
-    return target === 'itch' || target === 'dev' || target === 'gamejolt';
+    return target === 'itch' || target === 'dev' || target === 'gamejolt' || target === 'gamemonetize';
 }
 export function detectBrowserOs(ua = typeof navigator !== 'undefined' ? navigator.userAgent : '', touchPoints = typeof navigator !== 'undefined' ? navigator.maxTouchPoints : 0) {
     const browsers = [

@@ -19,6 +19,10 @@ test('Y8 and GamePix feedback stays copy-only; Game Jolt feedback can link out',
     assert.equal(supportsExternalLinks('gamepix', provider), false);
   }
   assert.equal(supportsExternalLinks('gamejolt', 'standalone'), true);
+  assert.equal(supportsExternalLinks('gamedistribution', 'standalone'), false);
+  assert.equal(supportsExternalLinks('gamedistribution', 'gamedistribution'), false);
+  assert.equal(supportsExternalLinks('gamemonetize', 'standalone'), true, 'GameMonetize allows links and our branding');
+  assert.equal(supportsExternalLinks('gamemonetize', 'gamemonetize'), true);
 });
 
 const UA = {

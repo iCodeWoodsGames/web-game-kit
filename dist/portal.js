@@ -103,7 +103,9 @@ async function waitForSdk(target, timeoutMs) {
     let waited = 0;
     const available = () => target === 'crazygames' ? Boolean(window.CrazyGames?.SDK) :
         target === 'poki' ? Boolean(window.PokiSDK) :
-            target === 'gamepix' ? Boolean(window.GamePix) : Boolean(window.YaGames?.init);
+            target === 'gamepix' ? Boolean(window.GamePix) :
+                target === 'gamedistribution' ? Boolean(window.gdsdk?.showAd) :
+                    target === 'gamemonetize' ? Boolean(window.sdk?.showBanner) : Boolean(window.YaGames?.init);
     while (!available() && remaining > 0) {
         const delay = Math.min(25, remaining);
         await new Promise((resolve) => setTimeout(resolve, delay));
@@ -155,6 +157,14 @@ export class PortalBridge {
     gpSdk = null;
     gpPauseSeen = false;
     gpLoaded;
+    gdSdk = null;
+    gmSdk = null;
+    netPauseSeen = false;
+    netRewardSeen = false;
+    netAdDone = null;
+    adPaused = false;
+    sdkPaused = false;
+    sdkPauseWatchdog;
     paused = false;
     hooks = null;
     midgameCooldownMs;
@@ -181,8 +191,11 @@ export class PortalBridge {
         this.analytics = opts.analytics;
         this.y8Config = opts.y8;
     }
+    /** Replacing the hooks while the game is paused (a GameMonetize splash at boot, an ad) reports the pause again. */
     setHooks(hooks) {
         this.hooks = hooks;
+        if (this.paused)
+            hooks.onAdPause(true);
     }
     /** Defaults unannotated production builds to `defaultTarget` (`'itch'`). */
     getTarget() {
@@ -192,21 +205,24 @@ export class PortalBridge {
         return this.defaultTarget;
     }
     /**
-     * Poki, CrazyGames and Y8 pace midgame ads in their SDKs; a client-side cooldown would only drop ad opportunities.
-     * GamePix asks the game not to show ads too often, so the bridge applies `midgameCooldownMs` there.
+     * Poki, CrazyGames, Y8, GameDistribution and GameMonetize pace midgame ads in their SDKs; a client-side cooldown would
+     * only drop ad opportunities. GamePix asks the game not to show ads too often, so the bridge applies
+     * `midgameCooldownMs` there.
      */
     pacesAdsItself() {
-        return this.provider === 'poki' || this.provider === 'crazygames' || this.provider === 'y8';
+        return this.provider === 'poki' || this.provider === 'crazygames' || this.provider === 'y8' ||
+            this.provider === 'gamedistribution' || this.provider === 'gamemonetize';
     }
     hasLiveAds() {
         return this.provider === 'crazygames' || this.provider === 'playhop' || this.provider === 'poki' ||
-            this.provider === 'gamepix' ||
+            this.provider === 'gamepix' || this.provider === 'gamedistribution' || this.provider === 'gamemonetize' ||
             (this.provider === 'y8' && this.y8AdsEnabled);
     }
     /** True when built for an ad portal, or when a live ad SDK is active. */
     supportsAds() {
         const t = this.getTarget();
         return this.hasLiveAds() || t === 'crazygames' || t === 'playhop' || t === 'poki' || t === 'gamepix' || t === 'dev' ||
+            t === 'gamedistribution' || t === 'gamemonetize' ||
             (t === 'y8' && Boolean((this.y8Config ?? (typeof window === 'undefined' ? undefined : window.__Y8_CONFIG__))?.gameId));
     }
     /** True when built for an ad portal whose SDK failed to load (e.g. adblocker). */
@@ -218,12 +234,14 @@ export class PortalBridge {
     supportsIap() {
         return this.provider === 'playhop' || this.getTarget() === 'playhop' || this.getTarget() === 'dev';
     }
-    /** Game Jolt and itch allow outbound links; Y8, GamePix and other ad portals do not. */
+    /** Game Jolt, itch and GameMonetize allow outbound links; Y8, GamePix, GameDistribution and other ad portals do not. */
     supportsExternalLinks() {
+        if (this.provider === 'gamemonetize')
+            return true;
         if (this.provider !== 'standalone')
             return false;
         const t = this.getTarget();
-        return t === 'itch' || t === 'dev' || t === 'gamejolt';
+        return t === 'itch' || t === 'dev' || t === 'gamejolt' || t === 'gamemonetize';
     }
     async init() {
         if (this.initialized || typeof window === 'undefined')
@@ -249,10 +267,21 @@ export class PortalBridge {
                 }
                 return null;
             }
-            if (target === 'crazygames' || target === 'poki' || target === 'playhop' || target === 'gamepix') {
+            if (target === 'crazygames' || target === 'poki' || target === 'playhop' || target === 'gamepix' ||
+                target === 'gamedistribution' || target === 'gamemonetize') {
                 timeoutMs = await waitForSdk(target, timeoutMs);
             }
-            if (window.YaGames?.init) {
+            if (target === 'gamedistribution' || target === 'gamemonetize') {
+                // Both SDKs expose a global as soon as their script runs and queue ad calls until they are ready.
+                this.gdSdk = target === 'gamedistribution' && window.gdsdk?.showAd ? window.gdsdk : null;
+                this.gmSdk = target === 'gamemonetize' && window.sdk?.showBanner ? window.sdk : null;
+                if (this.gdSdk || this.gmSdk) {
+                    this.provider = target;
+                    this.sdkReady = true;
+                }
+                this.attachNetworkEvents();
+            }
+            else if (window.YaGames?.init) {
                 this.yaSdk = await withTimeout(window.YaGames.init(), null, timeoutMs);
                 if (this.yaSdk) {
                     this.provider = 'playhop';
@@ -368,10 +397,61 @@ export class PortalBridge {
         }
     }
     setPaused(active) {
+        this.adPaused = active;
+        this.applyPause();
+    }
+    /** The game stays paused while the bridge runs an ad flow or a network SDK has asked for a pause. */
+    applyPause() {
+        const active = this.adPaused || this.sdkPaused;
         if (this.paused === active)
             return;
         this.paused = active;
         this.hooks?.onAdPause(active);
+    }
+    /**
+     * Takes over the `onEvent` relay that web-game-pack writes into `GD_OPTIONS` / `SDK_OPTIONS`, replaying what the SDK
+     * sent before the bridge attached (GameMonetize can pause for its splash at boot). Listens even when the SDK is
+     * missing, so a late SDK still pauses and resumes the game.
+     */
+    attachNetworkEvents() {
+        const queued = window.__PORTAL_SDK_EVENTS__ ?? [];
+        window.__PORTAL_SDK_EVENTS__ = [];
+        window.__PORTAL_SDK_EVENT__ = (event) => this.onNetworkEvent(event);
+        for (const event of queued)
+            this.onNetworkEvent(event);
+    }
+    onNetworkEvent(event) {
+        switch (event?.name) {
+            case 'SDK_GAME_PAUSE':
+                this.netPauseSeen = true;
+                this.setSdkPaused(true);
+                break;
+            case 'SDK_GAME_START':
+                this.setSdkPaused(false);
+                this.netAdDone?.();
+                break;
+            case 'SDK_REWARDED_WATCH_COMPLETE':
+                this.netRewardSeen = true;
+                break;
+            case 'SDK_ERROR':
+                this.analytics?.trackError('runtime', `${this.getTarget()} SDK error: ${String(event.message ?? '')}`, 'portal');
+                break;
+        }
+    }
+    /**
+     * GameMonetize answers a too-soon request with SDK_GAME_START and then pauses again for a second ad system that may
+     * never resume (measured headless, 2026-12-13): a pause the SDK does not end within `adTimeoutMs` is released.
+     */
+    setSdkPaused(active) {
+        clearTimeout(this.sdkPauseWatchdog);
+        this.sdkPaused = active;
+        if (active) {
+            this.sdkPauseWatchdog = setTimeout(() => {
+                this.analytics?.trackError('runtime', `${this.getTarget()} SDK kept the game paused ${this.adTimeoutMs}ms; resumed`, 'portal');
+                this.setSdkPaused(false);
+            }, this.adTimeoutMs);
+        }
+        this.applyPause();
     }
     /**
      * Reports boot progress (0-100) to portals that draw their own loading bar (GamePix). Call it while assets load,
@@ -508,6 +588,16 @@ export class PortalBridge {
                 return finish(res.success === true ? { rewarded: true, reason: 'completed' } :
                     { rewarded: false, reason: res.message ? 'error' : res.shown ? 'cancelled' : 'unavailable' });
             }
+            if (this.provider === 'gamedistribution' || this.provider === 'gamemonetize') {
+                const res = await withTimeout(this.networkAd('rewarded'), null, this.adTimeoutMs);
+                if (!res)
+                    return finish({ rewarded: false, reason: 'error' });
+                // GameDistribution rewards only on SDK_REWARDED_WATCH_COMPLETE in a flow that resolved. GameMonetize has no
+                // rewarded format, so there a rewarded ad is an interstitial that actually appeared.
+                const rewarded = this.provider === 'gamedistribution' ? res.ok && res.rewardSeen : res.shown;
+                return finish(rewarded ? { rewarded: true, reason: 'completed' } :
+                    { rewarded: false, reason: res.shown ? 'cancelled' : 'unavailable' });
+            }
         }
         catch {
             return finish({ rewarded: false, reason: 'error' });
@@ -571,6 +661,10 @@ export class PortalBridge {
                 paced = res.success === true;
                 shown = paced && res.shown;
             }
+            else if (this.provider === 'gamedistribution' || this.provider === 'gamemonetize') {
+                const res = await withTimeout(this.networkAd('interstitial'), null, this.adTimeoutMs);
+                shown = Boolean(res?.shown);
+            }
         }
         catch {
             shown = false;
@@ -596,6 +690,27 @@ export class PortalBridge {
         const started = performance.now();
         const res = (await this.gpSdk.ads[kind]()) ?? { success: false };
         return { ...res, shown: this.gpPauseSeen && performance.now() - started >= GAMEPIX_MIN_AD_MS };
+    }
+    /**
+     * Runs one GameDistribution or GameMonetize ad. An ad appeared only when the SDK sent SDK_GAME_PAUSE during the call.
+     * GameDistribution's `showAd()` settles when the flow ends (it rejects when no ad plays); GameMonetize's `showBanner()`
+     * answers only through events and always ends with SDK_GAME_START, also when it skips an ad requested too soon.
+     */
+    networkAd(kind) {
+        this.netPauseSeen = false;
+        this.netRewardSeen = false;
+        const result = (ok) => ({ ok, shown: this.netPauseSeen, rewardSeen: this.netRewardSeen });
+        if (this.gdSdk) {
+            const call = kind === 'rewarded' ? this.gdSdk.showAd('rewarded') : this.gdSdk.showAd();
+            return Promise.resolve(call).then(() => result(true), () => result(false));
+        }
+        return new Promise((resolve) => {
+            this.netAdDone = () => {
+                this.netAdDone = null;
+                resolve(result(true));
+            };
+            this.gmSdk.showBanner();
+        });
     }
     async requestY8Ad(type, name) {
         if (!this.y8AdsEnabled || !this.y8Sdk?.showAd)

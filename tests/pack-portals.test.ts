@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
+import vm from 'node:vm';
 import test from 'node:test';
 import type { TestContext } from 'node:test';
 import { auditExternalRequests, checkPortalLimits, packPortals } from '../bin/pack-portals.mjs';
@@ -128,6 +129,55 @@ test('GamePix loads its SDK synchronously in manual lifecycle before the game, w
   assert.equal(gamepix.analytics, null);
   assert.deepEqual(labels(), ['local-only']);
   assert.match(gamepix.zipPath, /sample-game-v2\.1\.0-gamepix\.zip$/);
+});
+
+test('GameDistribution and GameMonetize need a gameId and get their SDK options, an event relay and no analytics', (t) => {
+  withoutAnalyticsEnv(t);
+  const labels = captureLabels(t);
+  for (const id of ['gamedistribution', 'gamemonetize']) {
+    for (const bad of [undefined, {}, { gameId: 7 }, { gameId: ' ' }]) {
+      assert.throws(() => packPortals(game(t, { config: { portals: [id], [id]: bad } })), new RegExp(`${id} requires ${id}.gameId`));
+    }
+  }
+  const root = game(t, {
+    config: { portals: ['gamedistribution', 'gamemonetize'], gamedistribution: { gameId: ' gd</script> ' }, gamemonetize: { gameId: 'gm-hash' } },
+    env: 'GA_GAME_KEY=shared\nGA_SECRET_KEY=secret',
+  });
+  const [gd, gm] = packPortals(root);
+  assert.deepEqual(labels(), ['local-only', 'local-only']);
+  for (const [result, options, sdkTag, gameId] of [
+    [gd, 'GD_OPTIONS', '<script id="gamedistribution-jssdk" src="https://html5.api.gamedistribution.com/main.min.js" async></script>', 'gd\\u003c/script>'],
+    [gm, 'SDK_OPTIONS', '<script id="gamemonetize-sdk" src="https://api.gamemonetize.com/sdk.js" async></script>', 'gm-hash'],
+  ] as const) {
+    assert.equal(result.analytics, null);
+    const html = readZipHtml(result.zipPath);
+    assert.ok(!html.includes('__ANALYTICS_CONFIG__') && !html.includes('__Y8_CONFIG__'));
+    const optionsScript = html.match(new RegExp(`<script>(window\\.${options}=.*?)</script>`))?.[1] ?? '';
+    assert.ok(optionsScript.includes(`{gameId:"${gameId}",`), optionsScript);
+    assert.ok(html.indexOf('__PORTAL_TARGET__') < html.indexOf(options));
+    assert.ok(html.indexOf(options) < html.indexOf(sdkTag), 'the SDK reads its options when it runs');
+    assert.ok(html.indexOf(sdkTag) < html.indexOf('type="module"'));
+
+    // The relay queues what the SDK sends before the bridge attaches, then forwards.
+    const win: Record<string, unknown> = {};
+    vm.runInNewContext(optionsScript, { window: win });
+    const onEvent = (win[options] as { onEvent: (event: unknown) => void }).onEvent;
+    onEvent({ name: 'SDK_GAME_PAUSE' });
+    onEvent({ name: 'SDK_READY' });
+    assert.deepEqual([...(win.__PORTAL_SDK_EVENTS__ as unknown[])], [{ name: 'SDK_GAME_PAUSE' }, { name: 'SDK_READY' }]);
+    const forwarded: unknown[] = [];
+    win.__PORTAL_SDK_EVENT__ = (event: unknown) => forwarded.push(event);
+    onEvent({ name: 'SDK_GAME_START' });
+    assert.deepEqual(forwarded, [{ name: 'SDK_GAME_START' }]);
+  }
+
+  // GameDistribution forbids outgoing links, so its build is audited; GameMonetize allows them.
+  for (const [id, rejected] of [['gamedistribution', true], ['gamemonetize', false]] as const) {
+    const linked = game(t, { config: { portals: [id], [id]: { gameId: 'g' } } });
+    writeFileSync(path.join(linked, 'dist', 'assets', 'app.js'), 'open("https://store.example/more-games")');
+    if (rejected) assert.throws(() => packPortals(linked), /gamedistribution external-request audit rejected/);
+    else assert.doesNotThrow(() => packPortals(linked));
+  }
 });
 
 test('packing preserves CSP before injected scripts and supports a head without game scripts', (t) => {

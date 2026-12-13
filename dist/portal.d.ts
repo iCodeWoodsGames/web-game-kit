@@ -1,6 +1,6 @@
 import type { PlatformAnalytics } from './analytics.js';
-export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'standalone';
-export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamejolt' | 'itch' | 'dev';
+export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'standalone';
+export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'gamejolt' | 'itch' | 'dev';
 export type KitLang = 'en' | 'zh' | 'ru' | 'es' | 'pt';
 export interface RewardedAdResult {
     rewarded: boolean;
@@ -137,6 +137,19 @@ interface GamePixSDK {
     };
     happyMoment?: (type?: string) => void;
 }
+/** GameDistribution HTML5 SDK (https://github.com/GameDistribution/GD-HTML5), configured through `GD_OPTIONS`. */
+interface GameDistributionSDK {
+    showAd?: (type?: 'interstitial' | 'rewarded') => Promise<unknown>;
+}
+/** GameMonetize HTML5 SDK (https://github.com/MonetizeGame/GameMonetize.com-SDK), configured through `SDK_OPTIONS`. */
+interface GameMonetizeSDK {
+    showBanner?: () => unknown;
+}
+/** An `onEvent` payload of the GameDistribution and GameMonetize SDKs (`SDK_GAME_PAUSE`, `SDK_GAME_START`, ...). */
+export interface NetworkSdkEvent {
+    name?: string;
+    message?: string;
+}
 declare global {
     interface Window {
         __PORTAL_TARGET__?: PortalTarget;
@@ -154,6 +167,12 @@ declare global {
         };
         __Y8_CONFIG__?: Y8Config;
         GamePix?: GamePixSDK;
+        gdsdk?: GameDistributionSDK;
+        sdk?: GameMonetizeSDK;
+        /** Set by the bridge; the `onEvent` that web-game-pack writes into `GD_OPTIONS` / `SDK_OPTIONS` forwards to it. */
+        __PORTAL_SDK_EVENT__?: (event: NetworkSdkEvent) => void;
+        /** Events the network SDK sent before the bridge attached, in order. */
+        __PORTAL_SDK_EVENTS__?: NetworkSdkEvent[];
     }
 }
 export declare function detectLangFromCode(raw: string | null | undefined): KitLang;
@@ -230,6 +249,14 @@ export declare class PortalBridge<TIap extends string = string> {
     private gpSdk;
     private gpPauseSeen;
     private gpLoaded;
+    private gdSdk;
+    private gmSdk;
+    private netPauseSeen;
+    private netRewardSeen;
+    private netAdDone;
+    private adPaused;
+    private sdkPaused;
+    private sdkPauseWatchdog?;
     private paused;
     private hooks;
     private readonly midgameCooldownMs;
@@ -244,12 +271,14 @@ export declare class PortalBridge<TIap extends string = string> {
     private readonly analytics?;
     private readonly y8Config?;
     constructor(opts?: PortalBridgeOptions<TIap>);
+    /** Replacing the hooks while the game is paused (a GameMonetize splash at boot, an ad) reports the pause again. */
     setHooks(hooks: PortalHooks<TIap>): void;
     /** Defaults unannotated production builds to `defaultTarget` (`'itch'`). */
     getTarget(): PortalTarget;
     /**
-     * Poki, CrazyGames and Y8 pace midgame ads in their SDKs; a client-side cooldown would only drop ad opportunities.
-     * GamePix asks the game not to show ads too often, so the bridge applies `midgameCooldownMs` there.
+     * Poki, CrazyGames, Y8, GameDistribution and GameMonetize pace midgame ads in their SDKs; a client-side cooldown would
+     * only drop ad opportunities. GamePix asks the game not to show ads too often, so the bridge applies
+     * `midgameCooldownMs` there.
      */
     pacesAdsItself(): boolean;
     hasLiveAds(): boolean;
@@ -259,7 +288,7 @@ export declare class PortalBridge<TIap extends string = string> {
     isAdBlocked(): boolean;
     /** Native IAP is strictly limited to Playhop / explicit dev preview. */
     supportsIap(): boolean;
-    /** Game Jolt and itch allow outbound links; Y8, GamePix and other ad portals do not. */
+    /** Game Jolt, itch and GameMonetize allow outbound links; Y8, GamePix, GameDistribution and other ad portals do not. */
     supportsExternalLinks(): boolean;
     init(): Promise<KitLang | null>;
     /**
@@ -273,6 +302,20 @@ export declare class PortalBridge<TIap extends string = string> {
      */
     private gamePixLang;
     private setPaused;
+    /** The game stays paused while the bridge runs an ad flow or a network SDK has asked for a pause. */
+    private applyPause;
+    /**
+     * Takes over the `onEvent` relay that web-game-pack writes into `GD_OPTIONS` / `SDK_OPTIONS`, replaying what the SDK
+     * sent before the bridge attached (GameMonetize can pause for its splash at boot). Listens even when the SDK is
+     * missing, so a late SDK still pauses and resumes the game.
+     */
+    private attachNetworkEvents;
+    private onNetworkEvent;
+    /**
+     * GameMonetize answers a too-soon request with SDK_GAME_START and then pauses again for a second ad system that may
+     * never resume (measured headless, 2026-12-13): a pause the SDK does not end within `adTimeoutMs` is released.
+     */
+    private setSdkPaused;
     /**
      * Reports boot progress (0-100) to portals that draw their own loading bar (GamePix). Call it while assets load,
      * before `signalReady()`; it is ignored elsewhere and afterwards.
@@ -294,6 +337,12 @@ export declare class PortalBridge<TIap extends string = string> {
      * and a call that lasted at least GAMEPIX_MIN_AD_MS: a no-fill resolves after about 1.5 s (live Player, 2026-12-10).
      */
     private gamePixAd;
+    /**
+     * Runs one GameDistribution or GameMonetize ad. An ad appeared only when the SDK sent SDK_GAME_PAUSE during the call.
+     * GameDistribution's `showAd()` settles when the flow ends (it rejects when no ad plays); GameMonetize's `showBanner()`
+     * answers only through events and always ends with SDK_GAME_START, also when it skips an ad requested too soon.
+     */
+    private networkAd;
     private requestY8Ad;
     purchaseIap(productId: TIap): Promise<boolean>;
     saveCloud(rawJson: string, immediate?: boolean): void;

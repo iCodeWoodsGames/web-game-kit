@@ -1108,3 +1108,194 @@ test('GamePix midgames count only a successful interstitial and keep the 185 s c
   assert.equal(await stalled, false);
   assert.equal(bridge.adInProgress, false);
 });
+
+type NetworkTarget = 'gamedistribution' | 'gamemonetize';
+
+/**
+ * A GameDistribution or GameMonetize page: the relay globals web-game-pack writes and an SDK whose ad flow a test
+ * scripts. GameDistribution's `showAd()` settles when the flow does; GameMonetize's `showBanner()` answers only by events.
+ */
+function networkFake(target: NetworkTarget, queued: unknown[] = []) {
+  const log: string[] = [];
+  const win: Record<string, unknown> = { __PORTAL_TARGET__: target, __PORTAL_SDK_EVENTS__: [...queued] };
+  const fire = (...names: string[]) =>
+    names.forEach((name) => (win.__PORTAL_SDK_EVENT__ as (event: { name: string }) => void)({ name }));
+  let flow: () => unknown = () => fire('SDK_GAME_PAUSE', 'SDK_GAME_START');
+  if (target === 'gamedistribution') {
+    win.gdsdk = { showAd: async (kind?: string) => { log.push(String(kind)); await flow(); } };
+  } else {
+    win.sdk = { showBanner: () => { log.push('banner'); void flow(); } };
+  }
+  return { win, log, fire, setFlow: (next: () => unknown) => { flow = next; } };
+}
+
+async function networkBridge(t: TestContext, target: NetworkTarget, opts?: PortalBridgeOptions) {
+  const fake = networkFake(target);
+  const funnel = funnelSpy();
+  const bridge = await bridgeOn(t, fake.win, { analytics: funnel.analytics, ...opts });
+  const paused: boolean[] = [];
+  bridge.setHooks({ onAdPause: (active) => paused.push(active) });
+  return { ...fake, bridge, paused, events: funnel.events };
+}
+
+test('GameDistribution and GameMonetize builds go live on their own SDK; only GameMonetize allows links', async (t) => {
+  for (const [target, links] of [['gamedistribution', false], ['gamemonetize', true]] as const) {
+    const { bridge } = await networkBridge(t, target);
+    assert.deepEqual(
+      [bridge.provider, bridge.sdkReady, bridge.hasLiveAds(), bridge.supportsAds(), bridge.isAdBlocked()],
+      [target, true, true, true, false],
+    );
+    assert.deepEqual([bridge.pacesAdsItself(), bridge.supportsIap(), bridge.supportsExternalLinks()], [true, false, links]);
+  }
+  // [supportsAds, isAdBlocked, supportsIap, supportsExternalLinks] of a build whose SDK never arrived
+  for (const [target, gates] of [['gamedistribution', [true, true, false, false]], ['gamemonetize', [true, true, false, true]]] as const) {
+    stubGlobals(t, { window: { __PORTAL_TARGET__: target } });
+    const bridge = createPortalBridge();
+    assert.deepEqual([bridge.supportsAds(), bridge.isAdBlocked(), bridge.supportsIap(), bridge.supportsExternalLinks()], gates);
+  }
+});
+
+test('a GameDistribution or GameMonetize build whose SDK is blocked runs standalone, yet a late SDK still pauses it', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  // The other network's global does not count.
+  const pages = [
+    { __PORTAL_TARGET__: 'gamedistribution', sdk: { showBanner: () => {} } },
+    { __PORTAL_TARGET__: 'gamemonetize', gdsdk: { showAd: async () => {} } },
+  ];
+  for (const win of pages) {
+    stubGlobals(t, { window: win });
+    const bridge = createPortalBridge({ initTimeoutMs: 10 });
+    const paused: boolean[] = [];
+    bridge.setHooks({ onAdPause: (active) => paused.push(active) });
+    const pending = bridge.init();
+    t.mock.timers.tick(10);
+    await pending;
+    assert.deepEqual([bridge.provider, bridge.isAdBlocked()], ['standalone', true]);
+    assert.deepEqual(await bridge.requestRewardedAd('x'), { rewarded: false, reason: 'blocked' });
+    assert.equal(await bridge.requestMidgameAd(), false);
+    const relay = (win as Record<string, unknown>).__PORTAL_SDK_EVENT__ as (event: unknown) => void;
+    relay({ name: 'SDK_GAME_PAUSE' });
+    relay({ name: 'SDK_GAME_START' });
+    assert.deepEqual(paused, [true, false]);
+  }
+});
+
+test('network SDK events sent before init are replayed; a pause at boot reaches hooks set later too', async (t) => {
+  const errors: string[] = [];
+  const analytics = { trackError: (_kind: string, message: string) => errors.push(message) } as unknown as PlatformAnalytics;
+  const fake = networkFake('gamemonetize', [
+    null, { name: 'SDK_READY' }, { name: 'SDK_ERROR', message: 'blocked domain' }, { name: 'SDK_ERROR' }, { name: 'SDK_GAME_PAUSE' },
+  ]);
+  const early: boolean[] = [];
+  stubGlobals(t, { window: fake.win });
+  const bridge = new PortalBridge({ analytics });
+  bridge.setHooks({ onAdPause: (active) => early.push(active) });
+  await bridge.init();
+  assert.deepEqual(early, [true], 'the splash pause GameMonetize sent at boot');
+  assert.deepEqual(errors, ['gamemonetize SDK error: blocked domain', 'gamemonetize SDK error: ']);
+  assert.deepEqual(fake.win.__PORTAL_SDK_EVENTS__, []);
+
+  const late: boolean[] = [];
+  bridge.setHooks({ onAdPause: (active) => late.push(active) });
+  fake.fire('SDK_GAME_PAUSE', 'SDK_GAME_START', 'SDK_GAME_START');
+  assert.deepEqual(late, [true, false]);
+  bridge.setHooks({ onAdPause: (active) => late.push(active) });
+  assert.deepEqual(late, [true, false], 'no pause to report once resumed');
+});
+
+test('GameDistribution rewarded ads reward only SDK_REWARDED_WATCH_COMPLETE in a flow that resolved', async (t) => {
+  const gd = await networkBridge(t, 'gamedistribution');
+  gd.setFlow(() => gd.fire('SDK_GAME_PAUSE', 'SDK_REWARDED_WATCH_COMPLETE', 'SDK_GAME_START'));
+  assert.deepEqual(await gd.bridge.requestRewardedAd('revive'), { rewarded: true, reason: 'completed' });
+  assert.deepEqual(gd.paused, [true, false], 'paused once for the whole flow');
+
+  gd.setFlow(() => gd.fire('SDK_GAME_PAUSE', 'SDK_GAME_START'));
+  assert.deepEqual(await gd.bridge.requestRewardedAd('coins'), { rewarded: false, reason: 'cancelled' });
+
+  gd.setFlow(() => {
+    gd.fire('SDK_GAME_PAUSE', 'SDK_REWARDED_WATCH_COMPLETE', 'SDK_GAME_START');
+    throw new Error('ad error');
+  });
+  assert.deepEqual(await gd.bridge.requestRewardedAd('bonus'), { rewarded: false, reason: 'cancelled' }, 'never reward a rejected flow');
+
+  gd.setFlow(() => Promise.reject(new Error('no fill')));
+  assert.deepEqual(await gd.bridge.requestRewardedAd('gift'), { rewarded: false, reason: 'unavailable' });
+  assert.deepEqual(gd.log, ['rewarded', 'rewarded', 'rewarded', 'rewarded']);
+  assert.deepEqual(gd.events, [
+    'revive:start', 'revive:complete', 'coins:start', 'coins:skip', 'bonus:start', 'bonus:skip', 'gift:start', 'gift:nofill',
+  ]);
+});
+
+test('the game stays paused until SDK_GAME_START even when the ad call settles first', async (t) => {
+  const gd = await networkBridge(t, 'gamedistribution');
+  gd.setFlow(() => gd.fire('SDK_GAME_PAUSE'));
+  gd.bridge.gameplayStart();
+  assert.equal(await gd.bridge.requestMidgameAd(), true);
+  assert.deepEqual(gd.paused, [true]);
+  gd.fire('SDK_GAME_START');
+  assert.deepEqual(gd.paused, [true, false]);
+});
+
+test('GameDistribution and GameMonetize ad calls that never end time out after adTimeoutMs and release the game', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  for (const target of ['gamedistribution', 'gamemonetize'] as const) {
+    const net = await networkBridge(t, target);
+    net.setFlow(() => new Promise(() => {}));
+    const reward = net.bridge.requestRewardedAd('revive');
+    t.mock.timers.tick(35_000);
+    assert.deepEqual(await reward, { rewarded: false, reason: 'error' });
+    const midgame = net.bridge.requestMidgameAd();
+    t.mock.timers.tick(35_000);
+    assert.equal(await midgame, false);
+    assert.deepEqual([net.paused, net.bridge.adInProgress], [[true, false, true, false], false]);
+  }
+});
+
+test('GameMonetize has no rewarded format: an interstitial that appeared rewards, one skipped as too soon does not', async (t) => {
+  const gm = await networkBridge(t, 'gamemonetize');
+  assert.deepEqual(await gm.bridge.requestRewardedAd('revive'), { rewarded: true, reason: 'completed' });
+  gm.setFlow(async () => {
+    await settle();
+    gm.fire('SDK_GAME_START');
+  });
+  assert.deepEqual(await gm.bridge.requestRewardedAd('coins'), { rewarded: false, reason: 'unavailable' });
+  gm.setFlow(() => { throw new Error('sdk bug'); });
+  gm.win.sdk = { showBanner: () => { throw new Error('sdk bug'); } };
+  const broken = await bridgeOn(t, gm.win);
+  assert.deepEqual(await broken.requestRewardedAd('gift'), { rewarded: false, reason: 'error' });
+  assert.equal(await broken.requestMidgameAd(), false);
+  assert.deepEqual(gm.log, ['banner', 'banner']);
+  assert.deepEqual(gm.events, ['revive:start', 'revive:complete', 'coins:start', 'coins:nofill']);
+});
+
+test('GameDistribution and GameMonetize midgames count only a pause the SDK sent, with no client cooldown', async (t) => {
+  for (const target of ['gamedistribution', 'gamemonetize'] as const) {
+    const net = await networkBridge(t, target);
+    assert.equal(await net.bridge.requestMidgameAd({ nowMs: 1_000 }), true);
+    assert.equal(await net.bridge.requestMidgameAd({ nowMs: 2_000 }), true, 'the SDK paces breaks itself');
+    net.setFlow(() => (target === 'gamedistribution' ? Promise.reject(new Error('too soon')) : net.fire('SDK_GAME_START')));
+    assert.equal(await net.bridge.requestMidgameAd({ nowMs: 3_000 }), false);
+    assert.deepEqual(net.events, ['midgame:shown', 'midgame:shown', 'midgame:skipped']);
+  }
+  const gd = await networkBridge(t, 'gamedistribution');
+  await gd.bridge.requestMidgameAd();
+  assert.deepEqual(gd.log, ['undefined'], 'interstitials call showAd() without a type, as documented');
+});
+
+test('a pause the network SDK never ends is released after adTimeoutMs and reported', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  const errors: string[] = [];
+  const analytics = { trackError: (_kind: string, message: string) => errors.push(message) } as unknown as PlatformAnalytics;
+  const gm = await networkBridge(t, 'gamemonetize', { analytics });
+  gm.fire('SDK_GAME_PAUSE');
+  t.mock.timers.tick(30_000);
+  gm.fire('SDK_GAME_PAUSE');
+  t.mock.timers.tick(34_999);
+  assert.deepEqual(gm.paused, [true], 'a second pause restarts the watchdog');
+  t.mock.timers.tick(1);
+  assert.deepEqual(gm.paused, [true, false]);
+  assert.deepEqual(errors, ['gamemonetize SDK kept the game paused 35000ms; resumed']);
+  gm.fire('SDK_GAME_START', 'SDK_GAME_PAUSE', 'SDK_GAME_START');
+  t.mock.timers.tick(35_000);
+  assert.deepEqual([gm.paused, errors.length], [[true, false, true, false], 1], 'a pause the SDK ends arms nothing');
+});

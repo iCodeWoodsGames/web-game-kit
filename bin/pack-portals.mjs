@@ -11,6 +11,14 @@ import path from 'node:path';
 import { pathToFileURL } from 'node:url';
 
 const GAMEPIX_SDK_URL = 'https://integration.gamepix.com/sdk/v3/gamepix.sdk.js';
+const GAMEDISTRIBUTION_SDK_URL = 'https://html5.api.gamedistribution.com/main.min.js';
+const GAMEMONETIZE_SDK_URL = 'https://api.gamemonetize.com/sdk.js';
+
+// Both SDKs read `gameId` and `onEvent` from a global when their script runs, before the game's bridge exists; the
+// relay queues events until the bridge sets `__PORTAL_SDK_EVENT__`.
+const NETWORK_OPTIONS = { gamedistribution: 'GD_OPTIONS', gamemonetize: 'SDK_OPTIONS' };
+const SDK_EVENT_RELAY = 'function(e){var f=window.__PORTAL_SDK_EVENT__;' +
+  'if(f){f(e)}else{(window.__PORTAL_SDK_EVENTS__=window.__PORTAL_SDK_EVENTS__||[]).push(e)}}';
 
 // Async tags let a branded splash paint first. GamePix is the exception: its SDK syncs localStorage with the
 // GamePix Player and loses anything written before it loads, so it loads synchronously, ahead of the game.
@@ -22,12 +30,16 @@ const SDK_TAGS = {
   poki: '    <script src="https://game-cdn.poki.com/scripts/v2/poki-sdk.js" async></script>',
   playhop: '    <script src="/sdk.js" async></script>',
   gamepix: `    <script>window.GamePixConfig={lifecycle:"manual"};</script>\n    <script src="${GAMEPIX_SDK_URL}"></script>`,
+  gamedistribution: `    <script id="gamedistribution-jssdk" src="${GAMEDISTRIBUTION_SDK_URL}" async></script>`,
+  gamemonetize: `    <script id="gamemonetize-sdk" src="${GAMEMONETIZE_SDK_URL}" async></script>`,
 };
 
 const AUDIT_ALLOWED = {
   poki: new Set(['https://game-cdn.poki.com/scripts/v2/poki-sdk.js']),
   y8: new Set(['https://cdn.y8.com/minimal-sdk/2-0/y8.min.js']),
   gamepix: new Set([GAMEPIX_SDK_URL]),
+  // GameDistribution forbids outgoing links; GameMonetize allows them, so it has no audit.
+  gamedistribution: new Set([GAMEDISTRIBUTION_SDK_URL]),
 };
 
 function parseArgs(argv) {
@@ -73,6 +85,8 @@ function loadAnalyticsEnv(root, pokiZeroExternal) {
     gamejolt: gaFor('GAMEJOLT'),
     y8: null,
     gamepix: null,
+    gamedistribution: null,
+    gamemonetize: null,
     poki: pokiZeroExternal ? null : gaFor('POKI'),
     playhop: ymId > 0 ? { ymCounterId: ymId } : null,
   };
@@ -163,6 +177,11 @@ export function packPortals(root = process.cwd()) {
   if (portalIds.includes('y8') && (typeof cfg.y8?.appId !== 'string' || !cfg.y8.appId.trim())) {
     throw new Error('Y8 requires y8.appId in portal.config.json (SDK Initialization page)');
   }
+  for (const id of Object.keys(NETWORK_OPTIONS)) {
+    if (portalIds.includes(id) && (typeof cfg[id]?.gameId !== 'string' || !cfg[id].gameId.trim())) {
+      throw new Error(`${id} requires ${id}.gameId in portal.config.json (the game's page in the network's dashboard)`);
+    }
+  }
 
   const analyticsCfg = loadAnalyticsEnv(root, pokiZeroExternal);
   mkdirSync(outDir, { recursive: true });
@@ -180,6 +199,9 @@ export function packPortals(root = process.cwd()) {
     const tags = [`    <script>window.__PORTAL_TARGET__=${jsJson(id)};window.__APP_VERSION__=${jsJson(version)};</script>`];
     if (id === 'y8') {
       tags.push(`    <script>window.__Y8_CONFIG__=${jsJson({ appId: cfg.y8.appId, gameId: cfg.y8.gameId })};</script>`);
+    }
+    if (NETWORK_OPTIONS[id]) {
+      tags.push(`    <script>window.${NETWORK_OPTIONS[id]}={gameId:${jsJson(cfg[id].gameId.trim())},onEvent:${SDK_EVENT_RELAY}};</script>`);
     }
     const analytics = analyticsCfg[id];
     if (analytics) {
