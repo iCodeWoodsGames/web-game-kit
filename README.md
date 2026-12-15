@@ -3,10 +3,10 @@
 Zero-dependency commercial HTML5 web-game SDK shared across **iCodeWoodsGames** titles.
 
 ## Features
-- **`@icodewoods/web-game-kit/portal`**: **CrazyGames SDK v3**, **Y8 minimal SDK v2**, **GamePix SDK v3**, **GameDistribution** and **GameMonetize** (opt-in), ad-free **itch.io / Game Jolt**, iframe-safe storage and outbound-link gates. Async SDK loading is bounded by the init timeout. CrazyGames, Y8, GameDistribution and GameMonetize pace ads themselves; skipped Y8 breaks never pause the game and only `adViewed` can grant a reward.
-- **`@icodewoods/web-game-kit/analytics`**: Privacy-safe per-portal analytics, persisted player opt-out, optional production-host allow-list and a local recent-error buffer. CrazyGames, itch.io and Game Jolt can use GameAnalytics; Y8, GamePix, GameDistribution and GameMonetize send no third-party telemetry.
+- **`@icodewoods/web-game-kit/portal`**: **CrazyGames SDK v3**, **Y8 minimal SDK v2**, **GamePix SDK v3**, **GameDistribution**, **GameMonetize** and **Playgama Bridge v2** (opt-in), ad-free **itch.io / Game Jolt**, iframe-safe storage and outbound-link gates. Async SDK loading is bounded by the init timeout. CrazyGames, Y8, GameDistribution, GameMonetize and Playgama pace ads themselves; skipped Y8 breaks never pause the game and only `adViewed` can grant a reward.
+- **`@icodewoods/web-game-kit/analytics`**: Privacy-safe per-portal analytics, persisted player opt-out, optional production-host allow-list and a local recent-error buffer. CrazyGames, itch.io and Game Jolt can use GameAnalytics; Y8, GamePix, GameDistribution, GameMonetize and Playgama send no third-party telemetry.
 - **`@icodewoods/web-game-kit/feedback`**: 5-language (`EN / 中文 / RU / ES / PT-BR`) diagnostic slips. Y8, GamePix, GameDistribution and ad portals are copy-only; itch.io, Game Jolt and GameMonetize allow GitHub/email feedback.
-- **`@icodewoods/web-game-kit/feedback-send`**: one-tap in-game notes (bug, idea or praise, up to 300 characters) sent as one cookie-free Umami event when the player presses Send. On for CrazyGames, itch.io and Game Jolt; off on Y8, GamePix, GameDistribution, GameMonetize, Playhop and strict Poki.
+- **`@icodewoods/web-game-kit/feedback-send`**: one-tap in-game notes (bug, idea or praise, up to 300 characters) sent as one cookie-free Umami event when the player presses Send. On for CrazyGames, itch.io and Game Jolt; off on Y8, GamePix, GameDistribution, GameMonetize, Playgama, Playhop and strict Poki.
 - **`web-game-pack` CLI**: SDK injection, portal-specific analytics, CrazyGames download/file limits and a fail-closed static URL audit for Y8, GamePix, GameDistribution and strict Poki builds.
 - **`@icodewoods/web-game-kit/layout-gate`**: the shared layout and regression gate (Studio HQ D-021) for Playwright: a screens × languages × sizes matrix runner, generic DOM checks, a canvas-label probe, a world-box hook, a ratcheting baseline and screenshot comparison.
 - **`web-game-stress` CLI**: Reusable muted, headless WebKit iPhone Safari / WeChat stress runner; install Playwright in the consuming game, not in this zero-runtime-dependency kit.
@@ -112,11 +112,21 @@ Add `"gamedistribution"` and/or `"gamemonetize"` to `portals` with each network'
 - **GameMonetize ads**: its SDK has only `sdk.showBanner()`, an interstitial that always ends with `SDK_GAME_START` (also when it is skipped as too soon or fails). `requestMidgameAd()` returns true, and `requestRewardedAd()` rewards, only when `SDK_GAME_PAUSE` came first, i.e. an ad appeared; otherwise the reward is `unavailable`. Offer rewards there as "watch an ad", never as a skippable video.
 - **Blocked SDK**: without `window.gdsdk` / `window.sdk` after `initTimeoutMs`, the game runs standalone with `isAdBlocked()` true and no rewards; a late SDK's pause events still reach `onAdPause`. `SDK_ERROR` goes to the analytics adapter's `trackError`.
 
+### Playgama (opt-in)
+
+Add `"playgama"` to `portals` and put Playgama's `playgama-bridge-config.json` next to `index.html` in that build's folder; packing fails without it. The packer inserts the synchronous Bridge tag (`https://bridge.playgama.com/v2/stable/playgama-bridge.js`, LGPL-3.0, so load it from Playgama's CDN rather than bundling it) as the first script of `<head>`. Playgama bans every other external request, so the build gets no analytics config, no feedback sending and the fail-closed URL audit with only the Bridge URL allowed: pack it from a sanitized folder such as `dist-y8` via `portalDistDirs`.
+
+- **Boot**: `init()` awaits `bridge.initialize()` within `initTimeoutMs` (else standalone) and returns the platform language. `setLoadingProgress()` reports to `setGameLoadingProgress`, and `signalReady()` sends the required `game_ready` message: call it once the game is playable.
+- **Saves**: Playgama accepts saves only through Bridge storage. Pass every `safeStorage` key the game reads as `storageKeys`; `init()` loads them in one `storage.get`, after which `safeStorage` reads memory and writes or deletes through Bridge, never localStorage. If that load fails, saves stay in localStorage and the failure goes to `trackError`.
+- **Pause and audio**: `onAdPause` also follows the platform's `pause_state_changed`. The new optional `onHostAudio(enabled)` hook (and `hostAudioEnabled`) follows `audio_state_changed`: mute while `false`, on top of the player's own setting.
+- **Ads**: Bridge paces ads itself and answers a too-early or unsupported request with `failed` at once, so `requestMidgameAd()` simply returns false. `requestRewardedAd()` rewards only on Bridge's `rewarded` state; `closed` after `opened` is `cancelled`, `failed` is `unavailable`. Hide rewarded buttons when `supportsRewardedAds()` is false.
+- **Links**: `supportsExternalLinks()` follows `platform.isExternalLinksAllowed` on the live Bridge.
+
 GameAnalytics uses `GA_GAME_KEY` / `GA_SECRET_KEY` or per-portal overrides in the shell or gitignored `.env.analytics.local`: `GA_CRAZYGAMES_*`, `GA_ITCH_*`, `GA_GAMEJOLT_*`. Y8 ignores analytics keys. Legacy Poki remains zero-external by default; legacy Playhop keeps its isolated Metrica path.
 
 CrazyGames builds fail above 1,500 files, 250 MB total or 50 MB initial download (20 MB with `"crazygamesMobile": true`, decimal MB). By default every file counts as initial. For genuinely lazy-loaded assets, set `"initialFiles": ["index.html", "assets/app.js", "..."]` to the full initial dependency set; the list must include `index.html` and existing files. This is a conservative static budget check, not a network-waterfall measurement.
 
-Y8, GamePix, GameDistribution and strict Poki builds reject literal external URLs (including escaped/protocol-relative ones) in HTML, JS, CSS, JSON and SVG, except their exact SDK URL and the W3C namespace identifiers (SVG, XLink, XHTML, MathML, XML, XMLNS) that React DOM and SVG builders carry. The audit unescapes `\/` first, so an inline regex such as `/Line\//i` reads as a protocol-relative URL and fails it: use `new RegExp('Line/', 'i')` or a string test instead. The audit deliberately fails closed, including URLs in unreachable code: move disallowed links/telemetry out of those bundles. It cannot prove the absence of dynamically assembled URLs; test the packed build with SDK failures and a network log before submission.
+Y8, GamePix, GameDistribution, Playgama and strict Poki builds reject literal external URLs (including escaped/protocol-relative ones) in HTML, JS, CSS, JSON and SVG, except their exact SDK URL and the W3C namespace identifiers (SVG, XLink, XHTML, MathML, XML, XMLNS) that React DOM and SVG builders carry. The audit unescapes `\/` first, so an inline regex such as `/Line\//i` reads as a protocol-relative URL and fails it: use `new RegExp('Line/', 'i')` or a string test instead. The audit deliberately fails closed, including URLs in unreachable code: move disallowed links/telemetry out of those bundles. It cannot prove the absence of dynamically assembled URLs; test the packed build with SDK failures and a network log before submission.
 
 When the shared game bundle contains link-enabled feedback or analytics code, create a genuinely separate no-links/no-telemetry Y8 build at compile time. Set `"portalDistDirs": {"y8": "dist-y8"}` to package that build while the other targets use `distDir` (default `dist`). The same map supports a separately sanitized legacy Poki build. Runtime target checks alone do not remove URL literals and will not satisfy the conservative audit.
 
@@ -169,6 +179,10 @@ if (sender.enabled) {
 - **Privacy text**: say that a typed message is sent only when the player presses Send, and name Umami.
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
+
+## Upgrade from v1.8.0
+
+Install the v1.9.0 tag. New opt-in `playgama` target (mini-mart-rush#294); see Playgama above for its config file, `storageKeys`, `onHostAudio` and `supportsRewardedAds()`. No other game code changes.
 
 ## Upgrade from v1.7.3
 

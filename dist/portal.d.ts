@@ -1,6 +1,6 @@
 import type { PlatformAnalytics } from './analytics.js';
-export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'standalone';
-export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'gamejolt' | 'itch' | 'dev';
+export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'playgama' | 'standalone';
+export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'playgama' | 'gamejolt' | 'itch' | 'dev';
 export type KitLang = 'en' | 'zh' | 'ru' | 'es' | 'pt';
 export interface RewardedAdResult {
     rewarded: boolean;
@@ -145,6 +145,37 @@ interface GameDistributionSDK {
 interface GameMonetizeSDK {
     showBanner?: () => unknown;
 }
+interface PlaygamaEvents {
+    on?: (event: string, callback: (value: unknown) => void) => unknown;
+}
+/** Playgama Bridge storage; `get` answers one value per key, `null` for a missing key. */
+interface PlaygamaStorage {
+    get?: (keys: string[], tryParseJson?: boolean) => Promise<unknown>;
+    set?: (key: string, value: string) => Promise<unknown>;
+    delete?: (key: string) => Promise<unknown>;
+}
+/**
+ * Playgama Bridge v2 (https://wiki.playgama.com/playgama/bridge-sdk/api.md), the first synchronous script of the page.
+ * Too-early or unsupported ads still report `loading` then `failed`, synchronously inside the show call.
+ */
+interface PlaygamaBridgeSDK {
+    initialize?: () => Promise<unknown>;
+    setGameLoadingProgress?: (percent: number) => void;
+    platform?: PlaygamaEvents & {
+        language?: string;
+        isAudioEnabled?: boolean;
+        isPaused?: boolean;
+        isExternalLinksAllowed?: boolean;
+        sendMessage?: (message: string) => unknown;
+    };
+    advertisement?: PlaygamaEvents & {
+        isInterstitialSupported?: boolean;
+        isRewardedSupported?: boolean;
+        showInterstitial?: (placement?: string | null) => void;
+        showRewarded?: (placement?: string | null) => void;
+    };
+    storage?: PlaygamaStorage;
+}
 /** An `onEvent` payload of the GameDistribution and GameMonetize SDKs (`SDK_GAME_PAUSE`, `SDK_GAME_START`, ...). */
 export interface NetworkSdkEvent {
     name?: string;
@@ -169,6 +200,7 @@ declare global {
         GamePix?: GamePixSDK;
         gdsdk?: GameDistributionSDK;
         sdk?: GameMonetizeSDK;
+        bridge?: PlaygamaBridgeSDK;
         /** Set by the bridge; the `onEvent` that web-game-pack writes into `GD_OPTIONS` / `SDK_OPTIONS` forwards to it. */
         __PORTAL_SDK_EVENT__?: (event: NetworkSdkEvent) => void;
         /** Events the network SDK sent before the bridge attached, in order. */
@@ -197,6 +229,11 @@ export interface PortalHooks<TIap extends string = string> {
      * `hasLiveAds()` / `supportsAds()` here to show ad buttons that were hidden at boot.
      */
     onLateSdkReady?: (provider: PortalProvider) => void;
+    /**
+     * Playgama only: the platform turned game audio off (`false`) or back on. Mute while `false`, on top of the player's
+     * own setting; called at once from `setHooks` when audio is already off.
+     */
+    onHostAudio?: (enabled: boolean) => void;
 }
 export interface PortalBridgeOptions<TIap extends string = string> {
     /**
@@ -229,6 +266,11 @@ export interface PortalBridgeOptions<TIap extends string = string> {
     analytics?: PlatformAnalytics;
     /** Overrides the Y8 config injected by web-game-pack. Automatic account login is always disabled. */
     y8?: Y8Config;
+    /**
+     * Playgama: every `safeStorage` key the game reads. `init()` loads them in one Bridge `storage.get` before the game
+     * boots; from then on `safeStorage` reads memory and writes only to Bridge storage.
+     */
+    storageKeys?: readonly string[];
 }
 export declare class PortalBridge<TIap extends string = string> {
     provider: PortalProvider;
@@ -254,6 +296,11 @@ export declare class PortalBridge<TIap extends string = string> {
     private netPauseSeen;
     private netRewardSeen;
     private netAdDone;
+    private pgSdk;
+    private pgAdListener;
+    private hostPaused;
+    /** False while Playgama has turned the game's audio off. */
+    hostAudioEnabled: boolean;
     private adPaused;
     private sdkPaused;
     private sdkPauseWatchdog?;
@@ -270,13 +317,14 @@ export declare class PortalBridge<TIap extends string = string> {
     private readonly adTimeoutMs;
     private readonly analytics?;
     private readonly y8Config?;
+    private readonly storageKeys;
     constructor(opts?: PortalBridgeOptions<TIap>);
     /** Replacing the hooks while the game is paused (a GameMonetize splash at boot, an ad) reports the pause again. */
     setHooks(hooks: PortalHooks<TIap>): void;
     /** Defaults unannotated production builds to `defaultTarget` (`'itch'`). */
     getTarget(): PortalTarget;
     /**
-     * Poki, CrazyGames, Y8, GameDistribution and GameMonetize pace midgame ads in their SDKs; a client-side cooldown would
+     * Poki, CrazyGames, Y8, GameDistribution, GameMonetize and Playgama pace midgame ads in their SDKs; a client-side cooldown would
      * only drop ad opportunities. GamePix asks the game not to show ads too often, so the bridge applies
      * `midgameCooldownMs` there.
      */
@@ -286,11 +334,23 @@ export declare class PortalBridge<TIap extends string = string> {
     supportsAds(): boolean;
     /** True when built for an ad portal whose SDK failed to load (e.g. adblocker). */
     isAdBlocked(): boolean;
+    /** False only where the portal says it has no rewarded ads (Playgama `isRewardedSupported`): hide rewarded buttons. */
+    supportsRewardedAds(): boolean;
     /** Native IAP is strictly limited to Playhop / explicit dev preview. */
     supportsIap(): boolean;
-    /** Game Jolt, itch and GameMonetize allow outbound links; Y8, GamePix, GameDistribution and other ad portals do not. */
+    /**
+     * Game Jolt, itch and GameMonetize allow outbound links; Y8, GamePix, GameDistribution and other ad portals do not.
+     * Playgama decides per host (`isExternalLinksAllowed`).
+     */
     supportsExternalLinks(): boolean;
     init(): Promise<KitLang | null>;
+    /**
+     * Initializes Playgama Bridge before the game boots, then loads `storageKeys` in one call. Bridge storage replaces
+     * localStorage only after that load succeeded, so a failed load never overwrites the player's cloud save.
+     */
+    private attachPlaygama;
+    private setHostPaused;
+    private setHostAudio;
     /**
      * Resolves true once Y8 is attached. Keeps listening for `y8sdk.ready` after `init()` stopped waiting, so a slow
      * SDK still attaches later; its own `init()` call is bounded by `initTimeoutMs` from the ready event.
@@ -302,7 +362,7 @@ export declare class PortalBridge<TIap extends string = string> {
      */
     private gamePixLang;
     private setPaused;
-    /** The game stays paused while the bridge runs an ad flow or a network SDK has asked for a pause. */
+    /** The game stays paused while the bridge runs an ad flow, a network SDK asked for a pause or Playgama paused it. */
     private applyPause;
     /**
      * Takes over the `onEvent` relay that web-game-pack writes into `GD_OPTIONS` / `SDK_OPTIONS`, replaying what the SDK
@@ -343,6 +403,11 @@ export declare class PortalBridge<TIap extends string = string> {
      * answers only through events and always ends with SDK_GAME_START, also when it skips an ad requested too soon.
      */
     private networkAd;
+    /**
+     * Runs one Playgama ad through its state events: `opened` means an ad appeared, `rewarded` grants the reward, and
+     * `closed` or `failed` ends the flow (Bridge answers a too-early or unsupported request with `failed` at once).
+     */
+    private playgamaAd;
     private requestY8Ad;
     purchaseIap(productId: TIap): Promise<boolean>;
     saveCloud(rawJson: string, immediate?: boolean): void;

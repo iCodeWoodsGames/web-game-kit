@@ -193,6 +193,27 @@ test('packing preserves CSP before injected scripts and supports a head without 
   }
 });
 
+test('Playgama needs its Bridge config, loads the Bridge first and synchronously, and gets no analytics or other URLs', (t) => {
+  withoutAnalyticsEnv(t);
+  const labels = captureLabels(t);
+  const html = '<!doctype html><html><head><meta charset="utf-8"><script>window.early=1</script><script type="module" src="./assets/app.js"></script></head></html>';
+  const root = game(t, { html, config: { portals: ['playgama'] }, env: 'GA_GAME_KEY=shared\nGA_SECRET_KEY=secret' });
+  assert.throws(() => packPortals(root), /playgama requires playgama-bridge-config\.json/);
+  writeFileSync(path.join(root, 'dist', 'playgama-bridge-config.json'), '{"platforms":{}}');
+  const [playgama] = packPortals(root);
+  const packed = readZipHtml(playgama.zipPath);
+  const bridgeTag = '<script src="https://bridge.playgama.com/v2/stable/playgama-bridge.js"></script>';
+  assert.ok(packed.indexOf(bridgeTag) > packed.indexOf('<meta charset'));
+  assert.ok(packed.indexOf(bridgeTag) < packed.indexOf('__PORTAL_TARGET__="playgama"'));
+  assert.ok(packed.indexOf('__PORTAL_TARGET__') < packed.indexOf('window.early'));
+  assert.ok(!packed.includes('__ANALYTICS_CONFIG__'));
+  assert.equal(playgama.analytics, null);
+  assert.deepEqual(labels(), ['local-only']);
+  assert.match(execFileSync('unzip', ['-l', playgama.zipPath], { encoding: 'utf8' }), /playgama-bridge-config\.json/);
+  auditExternalRequests(`src="https://bridge.playgama.com/v2/stable/playgama-bridge.js"`, 'playgama');
+  assert.throws(() => auditExternalRequests('fetch("https://cloud.umami.is/api/send")', 'playgama'), /rejected/);
+});
+
 test('pack audits restrictive builds and removes staging files on rejection', (t) => {
   withoutAnalyticsEnv(t);
   captureLabels(t);

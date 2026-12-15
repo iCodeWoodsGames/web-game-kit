@@ -57,6 +57,7 @@ export function supportsFeedbackSend(
   if (target === 'gamepix' || provider === 'gamepix') return false;
   if (target === 'gamedistribution' || provider === 'gamedistribution') return false;
   if (target === 'gamemonetize' || provider === 'gamemonetize') return false;
+  if (target === 'playgama' || provider === 'playgama') return false;
   if (target === 'playhop' || provider === 'playhop') return false;
   if (target === 'poki' || provider === 'poki') return opts?.pokiZeroExternal === false;
   if (target === 'dev') return opts?.allowDev === true;

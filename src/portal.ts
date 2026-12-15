@@ -1,9 +1,10 @@
 import type { PlatformAnalytics } from './analytics.js';
 
 export type PortalProvider =
-  'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'standalone';
+  'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'playgama' | 'standalone';
 export type PortalTarget =
-  'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'gamejolt' | 'itch' | 'dev';
+  'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'playgama' | 'gamejolt' |
+  'itch' | 'dev';
 export type KitLang = 'en' | 'zh' | 'ru' | 'es' | 'pt';
 
 export interface RewardedAdResult {
@@ -138,6 +139,40 @@ interface GameMonetizeSDK {
   showBanner?: () => unknown;
 }
 
+interface PlaygamaEvents {
+  on?: (event: string, callback: (value: unknown) => void) => unknown;
+}
+
+/** Playgama Bridge storage; `get` answers one value per key, `null` for a missing key. */
+interface PlaygamaStorage {
+  get?: (keys: string[], tryParseJson?: boolean) => Promise<unknown>;
+  set?: (key: string, value: string) => Promise<unknown>;
+  delete?: (key: string) => Promise<unknown>;
+}
+
+/**
+ * Playgama Bridge v2 (https://wiki.playgama.com/playgama/bridge-sdk/api.md), the first synchronous script of the page.
+ * Too-early or unsupported ads still report `loading` then `failed`, synchronously inside the show call.
+ */
+interface PlaygamaBridgeSDK {
+  initialize?: () => Promise<unknown>;
+  setGameLoadingProgress?: (percent: number) => void;
+  platform?: PlaygamaEvents & {
+    language?: string;
+    isAudioEnabled?: boolean;
+    isPaused?: boolean;
+    isExternalLinksAllowed?: boolean;
+    sendMessage?: (message: string) => unknown;
+  };
+  advertisement?: PlaygamaEvents & {
+    isInterstitialSupported?: boolean;
+    isRewardedSupported?: boolean;
+    showInterstitial?: (placement?: string | null) => void;
+    showRewarded?: (placement?: string | null) => void;
+  };
+  storage?: PlaygamaStorage;
+}
+
 /** An `onEvent` payload of the GameDistribution and GameMonetize SDKs (`SDK_GAME_PAUSE`, `SDK_GAME_START`, ...). */
 export interface NetworkSdkEvent {
   name?: string;
@@ -156,6 +191,7 @@ declare global {
     GamePix?: GamePixSDK;
     gdsdk?: GameDistributionSDK;
     sdk?: GameMonetizeSDK;
+    bridge?: PlaygamaBridgeSDK;
     /** Set by the bridge; the `onEvent` that web-game-pack writes into `GD_OPTIONS` / `SDK_OPTIONS` forwards to it. */
     __PORTAL_SDK_EVENT__?: (event: NetworkSdkEvent) => void;
     /** Events the network SDK sent before the bridge attached, in order. */
@@ -177,10 +213,21 @@ const GAMEPIX_MIN_AD_MS = 4000;
 
 const memoryStore = new Map<string, string>();
 const memorySession = new Map<string, string>();
+/** Set once Playgama storage loaded on `win`: Playgama allows saves only through Bridge storage, never localStorage. */
+let hostStorage: { storage: PlaygamaStorage; win: unknown } | null = null;
+
+function host(): PlaygamaStorage | null {
+  return hostStorage && hostStorage.win === globalThis.window ? hostStorage.storage : null;
+}
+
+function writeHost(call: Promise<unknown> | undefined): void {
+  void Promise.resolve(call).catch(() => undefined);
+}
 
 /** Safe storage wrapper with in-memory fallback for cookie-blocked portal iframes. */
 export const safeStorage = {
   get(key: string): string | null {
+    if (host()) return memoryStore.get(key) ?? null;
     try {
       const cg = typeof window !== 'undefined' ? window.CrazyGames?.SDK?.data : undefined;
       const v = cg?.getItem?.(key);
@@ -201,6 +248,11 @@ export const safeStorage = {
 
   set(key: string, value: string): void {
     memoryStore.set(key, value);
+    const pg = host();
+    if (pg) {
+      writeHost(pg.set?.(key, value));
+      return;
+    }
     try {
       window.CrazyGames?.SDK?.data?.setItem?.(key, value);
     } catch {
@@ -217,6 +269,11 @@ export const safeStorage = {
 
   remove(key: string): void {
     memoryStore.delete(key);
+    const pg = host();
+    if (pg) {
+      writeHost(pg.delete?.(key));
+      return;
+    }
     try {
       window.CrazyGames?.SDK?.data?.removeItem?.(key);
     } catch {
@@ -232,6 +289,7 @@ export const safeStorage = {
   },
 
   getSession(key: string): string | null {
+    if (host()) return memorySession.get(key) ?? null;
     try {
       if (typeof sessionStorage !== 'undefined') {
         const v = sessionStorage.getItem(key);
@@ -245,6 +303,7 @@ export const safeStorage = {
 
   setSession(key: string, value: string): void {
     memorySession.set(key, value);
+    if (host()) return;
     try {
       if (typeof sessionStorage !== 'undefined') {
         sessionStorage.setItem(key, value);
@@ -268,6 +327,11 @@ export interface PortalHooks<TIap extends string = string> {
    * `hasLiveAds()` / `supportsAds()` here to show ad buttons that were hidden at boot.
    */
   onLateSdkReady?: (provider: PortalProvider) => void;
+  /**
+   * Playgama only: the platform turned game audio off (`false`) or back on. Mute while `false`, on top of the player's
+   * own setting; called at once from `setHooks` when audio is already off.
+   */
+  onHostAudio?: (enabled: boolean) => void;
 }
 
 export interface PortalBridgeOptions<TIap extends string = string> {
@@ -301,6 +365,11 @@ export interface PortalBridgeOptions<TIap extends string = string> {
   analytics?: PlatformAnalytics;
   /** Overrides the Y8 config injected by web-game-pack. Automatic account login is always disabled. */
   y8?: Y8Config;
+  /**
+   * Playgama: every `safeStorage` key the game reads. `init()` loads them in one Bridge `storage.get` before the game
+   * boots; from then on `safeStorage` reads memory and writes only to Bridge storage.
+   */
+  storageKeys?: readonly string[];
 }
 
 async function waitForSdk(target: PortalTarget, timeoutMs: number): Promise<number> {
@@ -312,7 +381,8 @@ async function waitForSdk(target: PortalTarget, timeoutMs: number): Promise<numb
     target === 'poki' ? Boolean(window.PokiSDK) :
     target === 'gamepix' ? Boolean(window.GamePix) :
     target === 'gamedistribution' ? Boolean(window.gdsdk?.showAd) :
-    target === 'gamemonetize' ? Boolean(window.sdk?.showBanner) : Boolean(window.YaGames?.init);
+    target === 'gamemonetize' ? Boolean(window.sdk?.showBanner) :
+    target === 'playgama' ? Boolean(window.bridge?.initialize) : Boolean(window.YaGames?.init);
   while (!available() && remaining > 0) {
     const delay = Math.min(25, remaining);
     await new Promise<void>((resolve) => setTimeout(resolve, delay));
@@ -374,6 +444,11 @@ export class PortalBridge<TIap extends string = string> {
   private netPauseSeen = false;
   private netRewardSeen = false;
   private netAdDone: (() => void) | null = null;
+  private pgSdk: PlaygamaBridgeSDK | null = null;
+  private pgAdListener: ((kind: 'interstitial' | 'rewarded', state: string) => void) | null = null;
+  private hostPaused = false;
+  /** False while Playgama has turned the game's audio off. */
+  public hostAudioEnabled = true;
   private adPaused = false;
   private sdkPaused = false;
   private sdkPauseWatchdog?: ReturnType<typeof setTimeout>;
@@ -390,6 +465,7 @@ export class PortalBridge<TIap extends string = string> {
   private readonly adTimeoutMs: number;
   private readonly analytics?: PlatformAnalytics;
   private readonly y8Config?: Y8Config;
+  private readonly storageKeys: readonly string[];
 
   constructor(opts: PortalBridgeOptions<TIap> = {}) {
     this.midgameCooldownMs = Math.max(180_000, opts.midgameCooldownMs ?? 185_000);
@@ -403,12 +479,14 @@ export class PortalBridge<TIap extends string = string> {
     this.adTimeoutMs = opts.adTimeoutMs ?? 35_000;
     this.analytics = opts.analytics;
     this.y8Config = opts.y8;
+    this.storageKeys = opts.storageKeys ?? [];
   }
 
   /** Replacing the hooks while the game is paused (a GameMonetize splash at boot, an ad) reports the pause again. */
   setHooks(hooks: PortalHooks<TIap>): void {
     this.hooks = hooks;
     if (this.paused) hooks.onAdPause(true);
+    if (!this.hostAudioEnabled) hooks.onHostAudio?.(false);
   }
 
   /** Defaults unannotated production builds to `defaultTarget` (`'itch'`). */
@@ -420,26 +498,26 @@ export class PortalBridge<TIap extends string = string> {
   }
 
   /**
-   * Poki, CrazyGames, Y8, GameDistribution and GameMonetize pace midgame ads in their SDKs; a client-side cooldown would
+   * Poki, CrazyGames, Y8, GameDistribution, GameMonetize and Playgama pace midgame ads in their SDKs; a client-side cooldown would
    * only drop ad opportunities. GamePix asks the game not to show ads too often, so the bridge applies
    * `midgameCooldownMs` there.
    */
   pacesAdsItself(): boolean {
     return this.provider === 'poki' || this.provider === 'crazygames' || this.provider === 'y8' ||
-      this.provider === 'gamedistribution' || this.provider === 'gamemonetize';
+      this.provider === 'gamedistribution' || this.provider === 'gamemonetize' || this.provider === 'playgama';
   }
 
   hasLiveAds(): boolean {
     return this.provider === 'crazygames' || this.provider === 'playhop' || this.provider === 'poki' ||
       this.provider === 'gamepix' || this.provider === 'gamedistribution' || this.provider === 'gamemonetize' ||
-      (this.provider === 'y8' && this.y8AdsEnabled);
+      this.provider === 'playgama' || (this.provider === 'y8' && this.y8AdsEnabled);
   }
 
   /** True when built for an ad portal, or when a live ad SDK is active. */
   supportsAds(): boolean {
     const t = this.getTarget();
     return this.hasLiveAds() || t === 'crazygames' || t === 'playhop' || t === 'poki' || t === 'gamepix' || t === 'dev' ||
-      t === 'gamedistribution' || t === 'gamemonetize' ||
+      t === 'gamedistribution' || t === 'gamemonetize' || t === 'playgama' ||
       (t === 'y8' && Boolean((this.y8Config ?? (typeof window === 'undefined' ? undefined : window.__Y8_CONFIG__))?.gameId));
   }
 
@@ -449,13 +527,22 @@ export class PortalBridge<TIap extends string = string> {
     return this.supportsAds() && t !== 'dev' && !this.hasLiveAds();
   }
 
+  /** False only where the portal says it has no rewarded ads (Playgama `isRewardedSupported`): hide rewarded buttons. */
+  supportsRewardedAds(): boolean {
+    return this.provider !== 'playgama' || this.pgSdk?.advertisement?.isRewardedSupported === true;
+  }
+
   /** Native IAP is strictly limited to Playhop / explicit dev preview. */
   supportsIap(): boolean {
     return this.provider === 'playhop' || this.getTarget() === 'playhop' || this.getTarget() === 'dev';
   }
 
-  /** Game Jolt, itch and GameMonetize allow outbound links; Y8, GamePix, GameDistribution and other ad portals do not. */
+  /**
+   * Game Jolt, itch and GameMonetize allow outbound links; Y8, GamePix, GameDistribution and other ad portals do not.
+   * Playgama decides per host (`isExternalLinksAllowed`).
+   */
   supportsExternalLinks(): boolean {
+    if (this.provider === 'playgama') return this.pgSdk?.platform?.isExternalLinksAllowed === true;
     if (this.provider === 'gamemonetize') return true;
     if (this.provider !== 'standalone') return false;
     const t = this.getTarget();
@@ -485,10 +572,12 @@ export class PortalBridge<TIap extends string = string> {
         return null;
       }
       if (target === 'crazygames' || target === 'poki' || target === 'playhop' || target === 'gamepix' ||
-        target === 'gamedistribution' || target === 'gamemonetize') {
+        target === 'gamedistribution' || target === 'gamemonetize' || target === 'playgama') {
         timeoutMs = await waitForSdk(target, timeoutMs);
       }
-      if (target === 'gamedistribution' || target === 'gamemonetize') {
+      if (target === 'playgama') {
+        if (window.bridge?.initialize) detectedLang = await this.attachPlaygama(window.bridge, timeoutMs);
+      } else if (target === 'gamedistribution' || target === 'gamemonetize') {
         // Both SDKs expose a global as soon as their script runs and queue ad calls until they are ready.
         this.gdSdk = target === 'gamedistribution' && window.gdsdk?.showAd ? window.gdsdk : null;
         this.gmSdk = target === 'gamemonetize' && window.sdk?.showBanner ? window.sdk : null;
@@ -564,6 +653,53 @@ export class PortalBridge<TIap extends string = string> {
   }
 
   /**
+   * Initializes Playgama Bridge before the game boots, then loads `storageKeys` in one call. Bridge storage replaces
+   * localStorage only after that load succeeded, so a failed load never overwrites the player's cloud save.
+   */
+  private async attachPlaygama(pg: PlaygamaBridgeSDK, timeoutMs: number): Promise<KitLang> {
+    const started = Date.now();
+    const ready = await withTimeout(Promise.resolve(pg.initialize!()).then(() => true), false, timeoutMs);
+    if (!ready) throw new Error('Playgama Bridge initialization failed or timed out');
+    this.pgSdk = pg;
+    this.provider = 'playgama';
+    this.sdkReady = true;
+    const platform = pg.platform;
+    platform?.on?.('pause_state_changed', (paused) => this.setHostPaused(paused === true));
+    platform?.on?.('audio_state_changed', (enabled) => this.setHostAudio(enabled !== false));
+    pg.advertisement?.on?.('interstitial_state_changed', (state) => this.pgAdListener?.('interstitial', String(state)));
+    pg.advertisement?.on?.('rewarded_state_changed', (state) => this.pgAdListener?.('rewarded', String(state)));
+    if (platform?.isPaused === true) this.setHostPaused(true);
+    if (platform?.isAudioEnabled === false) this.setHostAudio(false);
+    if (this.storageKeys.length > 0 && pg.storage?.get) {
+      const keys = [...this.storageKeys];
+      const remaining = Math.max(0, timeoutMs - (Date.now() - started));
+      const values = await withTimeout<unknown>(pg.storage.get(keys, false), undefined, remaining);
+      if (Array.isArray(values)) {
+        keys.forEach((key, i) => {
+          const value = values[i];
+          if (value === null || value === undefined) memoryStore.delete(key);
+          else memoryStore.set(key, typeof value === 'string' ? value : JSON.stringify(value));
+        });
+        hostStorage = { storage: pg.storage, win: window };
+      } else {
+        this.analytics?.trackError('runtime', 'Playgama storage did not load; saving to localStorage', 'portal');
+      }
+    }
+    return detectLangFromCode(platform?.language);
+  }
+
+  private setHostPaused(active: boolean): void {
+    this.hostPaused = active;
+    this.applyPause();
+  }
+
+  private setHostAudio(enabled: boolean): void {
+    if (this.hostAudioEnabled === enabled) return;
+    this.hostAudioEnabled = enabled;
+    this.hooks?.onHostAudio?.(enabled);
+  }
+
+  /**
    * Resolves true once Y8 is attached. Keeps listening for `y8sdk.ready` after `init()` stopped waiting, so a slow
    * SDK still attaches later; its own `init()` call is bounded by `initTimeoutMs` from the ready event.
    */
@@ -618,9 +754,9 @@ export class PortalBridge<TIap extends string = string> {
     this.applyPause();
   }
 
-  /** The game stays paused while the bridge runs an ad flow or a network SDK has asked for a pause. */
+  /** The game stays paused while the bridge runs an ad flow, a network SDK asked for a pause or Playgama paused it. */
   private applyPause(): void {
-    const active = this.adPaused || this.sdkPaused;
+    const active = this.adPaused || this.sdkPaused || this.hostPaused;
     if (this.paused === active) return;
     this.paused = active;
     this.hooks?.onAdPause(active);
@@ -680,7 +816,9 @@ export class PortalBridge<TIap extends string = string> {
   setLoadingProgress(percent: number): void {
     if (this.readySent || !Number.isFinite(percent)) return;
     try {
-      this.gpSdk?.lifecycle?.loading?.(Math.round(Math.min(100, Math.max(0, percent))));
+      const clamped = Math.round(Math.min(100, Math.max(0, percent)));
+      this.gpSdk?.lifecycle?.loading?.(clamped);
+      this.pgSdk?.setGameLoadingProgress?.(clamped);
     } catch {
       // ignore
     }
@@ -693,6 +831,7 @@ export class PortalBridge<TIap extends string = string> {
       this.cgSdk?.game?.loadingStop?.();
       this.yaSdk?.features?.LoadingAPI?.ready?.();
       this.pokiSdk?.gameLoadingFinished?.();
+      void Promise.resolve(this.pgSdk?.platform?.sendMessage?.('game_ready')).catch(() => undefined);
       // GamePix serves ads only after its loaded() handshake settles, so ad requests wait for it.
       if (this.gpSdk?.lifecycle?.loaded) this.gpLoaded = Promise.resolve(this.gpSdk.lifecycle.loaded()).catch(() => undefined);
     } catch {
@@ -819,6 +958,13 @@ export class PortalBridge<TIap extends string = string> {
           { rewarded: false, reason: res.message ? 'error' : res.shown ? 'cancelled' : 'unavailable' });
       }
 
+      if (this.provider === 'playgama' && this.supportsRewardedAds()) {
+        const res = await withTimeout(this.playgamaAd('rewarded'), null, this.adTimeoutMs);
+        if (!res) return finish({ rewarded: false, reason: 'error' });
+        return finish(res.rewarded ? { rewarded: true, reason: 'completed' } :
+          { rewarded: false, reason: res.shown ? 'cancelled' : 'unavailable' });
+      }
+
       if (this.provider === 'gamedistribution' || this.provider === 'gamemonetize') {
         const res = await withTimeout(this.networkAd('rewarded'), null, this.adTimeoutMs);
         if (!res) return finish({ rewarded: false, reason: 'error' });
@@ -904,6 +1050,9 @@ export class PortalBridge<TIap extends string = string> {
       } else if (this.provider === 'gamedistribution' || this.provider === 'gamemonetize') {
         const res = await withTimeout(this.networkAd('interstitial'), null, this.adTimeoutMs);
         shown = Boolean(res?.shown);
+      } else if (this.provider === 'playgama' && this.pgSdk?.advertisement?.isInterstitialSupported) {
+        const res = await withTimeout(this.playgamaAd('interstitial'), null, this.adTimeoutMs);
+        shown = Boolean(res?.shown);
       }
     } catch {
       shown = false;
@@ -948,6 +1097,34 @@ export class PortalBridge<TIap extends string = string> {
         resolve(result(true));
       };
       this.gmSdk!.showBanner!();
+    });
+  }
+
+  /**
+   * Runs one Playgama ad through its state events: `opened` means an ad appeared, `rewarded` grants the reward, and
+   * `closed` or `failed` ends the flow (Bridge answers a too-early or unsupported request with `failed` at once).
+   */
+  private playgamaAd(kind: 'interstitial' | 'rewarded'): Promise<{ shown: boolean; rewarded: boolean }> {
+    return new Promise((resolve) => {
+      let shown = false;
+      let rewarded = false;
+      const done = () => {
+        this.pgAdListener = null;
+        resolve({ shown, rewarded });
+      };
+      this.pgAdListener = (eventKind, state) => {
+        if (eventKind !== kind) return;
+        if (state === 'opened') shown = true;
+        else if (state === 'rewarded') rewarded = true;
+        else if (state === 'closed' || state === 'failed') done();
+      };
+      const ads = this.pgSdk!.advertisement!;
+      try {
+        if (kind === 'rewarded') ads.showRewarded!();
+        else ads.showInterstitial!();
+      } catch {
+        done();
+      }
     });
   }
 

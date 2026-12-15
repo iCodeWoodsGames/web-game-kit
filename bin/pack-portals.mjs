@@ -13,6 +13,8 @@ import { pathToFileURL } from 'node:url';
 const GAMEPIX_SDK_URL = 'https://integration.gamepix.com/sdk/v3/gamepix.sdk.js';
 const GAMEDISTRIBUTION_SDK_URL = 'https://html5.api.gamedistribution.com/main.min.js';
 const GAMEMONETIZE_SDK_URL = 'https://api.gamemonetize.com/sdk.js';
+const PLAYGAMA_SDK_URL = 'https://bridge.playgama.com/v2/stable/playgama-bridge.js';
+const PLAYGAMA_CONFIG = 'playgama-bridge-config.json';
 
 // Both SDKs read `gameId` and `onEvent` from a global when their script runs, before the game's bridge exists; the
 // relay queues events until the bridge sets `__PORTAL_SDK_EVENT__`.
@@ -32,6 +34,8 @@ const SDK_TAGS = {
   gamepix: `    <script>window.GamePixConfig={lifecycle:"manual"};</script>\n    <script src="${GAMEPIX_SDK_URL}"></script>`,
   gamedistribution: `    <script id="gamedistribution-jssdk" src="${GAMEDISTRIBUTION_SDK_URL}" async></script>`,
   gamemonetize: `    <script id="gamemonetize-sdk" src="${GAMEMONETIZE_SDK_URL}" async></script>`,
+  // Playgama requires its Bridge as the first script of the page, loaded synchronously.
+  playgama: `    <script src="${PLAYGAMA_SDK_URL}"></script>`,
 };
 
 const AUDIT_ALLOWED = {
@@ -40,6 +44,8 @@ const AUDIT_ALLOWED = {
   gamepix: new Set([GAMEPIX_SDK_URL]),
   // GameDistribution forbids outgoing links; GameMonetize allows them, so it has no audit.
   gamedistribution: new Set([GAMEDISTRIBUTION_SDK_URL]),
+  // Playgama bans external requests besides its Bridge (technical requirement 1.2.5).
+  playgama: new Set([PLAYGAMA_SDK_URL]),
 };
 
 function parseArgs(argv) {
@@ -87,6 +93,7 @@ function loadAnalyticsEnv(root, pokiZeroExternal) {
     gamepix: null,
     gamedistribution: null,
     gamemonetize: null,
+    playgama: null,
     poki: pokiZeroExternal ? null : gaFor('POKI'),
     playhop: ymId > 0 ? { ymCounterId: ymId } : null,
   };
@@ -177,6 +184,11 @@ export function packPortals(root = process.cwd()) {
   if (portalIds.includes('y8') && (typeof cfg.y8?.appId !== 'string' || !cfg.y8.appId.trim())) {
     throw new Error('Y8 requires y8.appId in portal.config.json (SDK Initialization page)');
   }
+  for (const { id, distDir } of builds) {
+    if (id === 'playgama' && !existsSync(path.join(distDir, PLAYGAMA_CONFIG))) {
+      throw new Error(`playgama requires ${PLAYGAMA_CONFIG} next to index.html in ${distDir}`);
+    }
+  }
   for (const id of Object.keys(NETWORK_OPTIONS)) {
     if (portalIds.includes(id) && (typeof cfg[id]?.gameId !== 'string' || !cfg[id].gameId.trim())) {
       throw new Error(`${id} requires ${id}.gameId in portal.config.json (the game's page in the network's dashboard)`);
@@ -210,7 +222,8 @@ export function packPortals(root = process.cwd()) {
         tags.push(buildYandexMetricaTag(analytics.ymCounterId));
       }
     }
-    if (SDK_TAGS[id]) tags.push(SDK_TAGS[id]);
+    if (id === 'playgama') tags.unshift(SDK_TAGS[id]);
+    else if (SDK_TAGS[id]) tags.push(SDK_TAGS[id]);
 
     // Keep an existing CSP meta active, but annotate before the game's first script runs.
     const html = baseHtml.replace(/(<head(?:\s[^>]*)?>)([\s\S]*?)(<\/head>)/i, (_match, head, content, end) => {

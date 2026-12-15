@@ -110,7 +110,7 @@ test('resolveAnalyticsBackend sends nothing without a usable config', () => {
   assert.equal(resolveAnalyticsBackend('itch', 'y8', GA), 'none');
   assert.equal(resolveAnalyticsBackend('gamepix', 'standalone', GA), 'none', 'GamePix bans external analytics');
   assert.equal(resolveAnalyticsBackend('itch', 'gamepix', GA), 'none');
-  for (const network of ['gamedistribution', 'gamemonetize'] as const) {
+  for (const network of ['gamedistribution', 'gamemonetize', 'playgama'] as const) {
     assert.equal(resolveAnalyticsBackend(network, 'standalone', GA), 'none');
     assert.equal(resolveAnalyticsBackend('itch', network, GA), 'none');
   }

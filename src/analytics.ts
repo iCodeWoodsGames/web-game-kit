@@ -46,10 +46,11 @@ export function resolveAnalyticsBackend(
   if (!cfg || cfg.disabled) return 'none';
   if (opts?.isE2e && !opts?.forceTestAnalytics) return 'none';
   // Y8 builds are reach-only, GamePix bans external analytics and GameDistribution any data collection without consent;
-  // GameMonetize builds stay silent too and are counted in its dashboard.
+  // GameMonetize builds stay silent too and are counted in its dashboard; Playgama bans external requests.
   if (target === 'y8' || provider === 'y8' || target === 'gamepix' || provider === 'gamepix' ||
     target === 'gamedistribution' || provider === 'gamedistribution' ||
-    target === 'gamemonetize' || provider === 'gamemonetize') return 'none';
+    target === 'gamemonetize' || provider === 'gamemonetize' ||
+    target === 'playgama' || provider === 'playgama') return 'none';
 
   const pokiZero = opts?.pokiZeroExternal ?? true;
   if (pokiZero && (target === 'poki' || provider === 'poki')) {
