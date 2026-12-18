@@ -188,6 +188,9 @@ export class PortalBridge {
     netRewardSeen = false;
     netAdDone = null;
     pgSdk = null;
+    /** A Playgama level is open: `level_started` was sent and no `level_completed` / `level_failed` since. */
+    pgLevelOpen = false;
+    pgLevel = {};
     pgAdListener = null;
     hostPaused = false;
     /** False while Playgama has turned the game's audio off. */
@@ -594,12 +597,53 @@ export class PortalBridge {
                 this.yaSdk?.features?.GameplayAPI?.start?.();
                 this.pokiSdk?.gameplayStart?.();
                 this.gpSdk?.lifecycle?.gameStart?.();
+                this.playgamaMessage(this.pgLevelOpen ? 'level_resumed' : 'level_started');
+                this.pgLevelOpen = true;
             }
             else {
                 this.cgSdk?.game?.gameplayStop?.();
                 this.yaSdk?.features?.GameplayAPI?.stop?.();
                 this.pokiSdk?.gameplayStop?.();
+                if (this.pgLevelOpen)
+                    this.playgamaMessage('level_paused');
             }
+        }
+        catch {
+            // ignore
+        }
+    }
+    /**
+     * Names the current level (e.g. `{ world: 'city-1', level: '3' }`) for the Playgama lifecycle messages that follow;
+     * set it before gameplay starts on that level.
+     */
+    setLevel(level) {
+        this.pgLevel = { ...level };
+    }
+    /** The player finished the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
+    levelCompleted() {
+        this.endLevel('level_completed');
+    }
+    /** The player lost the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
+    levelFailed() {
+        this.endLevel('level_failed');
+    }
+    endLevel(message) {
+        if (!this.pgLevelOpen)
+            return;
+        this.pgLevelOpen = false;
+        this.playgamaMessage(message);
+        // A level that ends during play starts the next one at once.
+        if (this.gameplayActive) {
+            this.playgamaMessage('level_started');
+            this.pgLevelOpen = true;
+        }
+    }
+    /** Bridge answers off-portal or unsupported messages with a rejected promise; they never reach the game. */
+    playgamaMessage(message) {
+        if (!this.pgSdk?.platform?.sendMessage)
+            return;
+        try {
+            void Promise.resolve(this.pgSdk.platform.sendMessage(message, { ...this.pgLevel })).catch(() => undefined);
         }
         catch {
             // ignore

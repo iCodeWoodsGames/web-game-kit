@@ -162,7 +162,7 @@ interface PlaygamaBridgeSDK {
     isAudioEnabled?: boolean;
     isPaused?: boolean;
     isExternalLinksAllowed?: boolean;
-    sendMessage?: (message: string) => unknown;
+    sendMessage?: (message: string, options?: PortalLevel) => unknown;
   };
   advertisement?: PlaygamaEvents & {
     isInterstitialSupported?: boolean;
@@ -171,6 +171,15 @@ interface PlaygamaBridgeSDK {
     showRewarded?: (placement?: string | null) => void;
   };
   storage?: PlaygamaStorage;
+}
+
+/**
+ * The level a Playgama lifecycle message refers to (Bridge's optional `world` and `level`), e.g. a city and a day.
+ * Bridge records each `level_*` message with it in its own analytics.
+ */
+export interface PortalLevel {
+  world?: string;
+  level?: string;
 }
 
 /** An `onEvent` payload of the GameDistribution and GameMonetize SDKs (`SDK_GAME_PAUSE`, `SDK_GAME_START`, ...). */
@@ -445,6 +454,9 @@ export class PortalBridge<TIap extends string = string> {
   private netRewardSeen = false;
   private netAdDone: (() => void) | null = null;
   private pgSdk: PlaygamaBridgeSDK | null = null;
+  /** A Playgama level is open: `level_started` was sent and no `level_completed` / `level_failed` since. */
+  private pgLevelOpen = false;
+  private pgLevel: PortalLevel = {};
   private pgAdListener: ((kind: 'interstitial' | 'rewarded', state: string) => void) | null = null;
   private hostPaused = false;
   /** False while Playgama has turned the game's audio off. */
@@ -848,11 +860,53 @@ export class PortalBridge<TIap extends string = string> {
         this.yaSdk?.features?.GameplayAPI?.start?.();
         this.pokiSdk?.gameplayStart?.();
         this.gpSdk?.lifecycle?.gameStart?.();
+        this.playgamaMessage(this.pgLevelOpen ? 'level_resumed' : 'level_started');
+        this.pgLevelOpen = true;
       } else {
         this.cgSdk?.game?.gameplayStop?.();
         this.yaSdk?.features?.GameplayAPI?.stop?.();
         this.pokiSdk?.gameplayStop?.();
+        if (this.pgLevelOpen) this.playgamaMessage('level_paused');
       }
+    } catch {
+      // ignore
+    }
+  }
+
+  /**
+   * Names the current level (e.g. `{ world: 'city-1', level: '3' }`) for the Playgama lifecycle messages that follow;
+   * set it before gameplay starts on that level.
+   */
+  setLevel(level: PortalLevel): void {
+    this.pgLevel = { ...level };
+  }
+
+  /** The player finished the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
+  levelCompleted(): void {
+    this.endLevel('level_completed');
+  }
+
+  /** The player lost the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
+  levelFailed(): void {
+    this.endLevel('level_failed');
+  }
+
+  private endLevel(message: 'level_completed' | 'level_failed'): void {
+    if (!this.pgLevelOpen) return;
+    this.pgLevelOpen = false;
+    this.playgamaMessage(message);
+    // A level that ends during play starts the next one at once.
+    if (this.gameplayActive) {
+      this.playgamaMessage('level_started');
+      this.pgLevelOpen = true;
+    }
+  }
+
+  /** Bridge answers off-portal or unsupported messages with a rejected promise; they never reach the game. */
+  private playgamaMessage(message: string): void {
+    if (!this.pgSdk?.platform?.sendMessage) return;
+    try {
+      void Promise.resolve(this.pgSdk.platform.sendMessage(message, { ...this.pgLevel })).catch(() => undefined);
     } catch {
       // ignore
     }

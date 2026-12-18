@@ -166,7 +166,7 @@ interface PlaygamaBridgeSDK {
         isAudioEnabled?: boolean;
         isPaused?: boolean;
         isExternalLinksAllowed?: boolean;
-        sendMessage?: (message: string) => unknown;
+        sendMessage?: (message: string, options?: PortalLevel) => unknown;
     };
     advertisement?: PlaygamaEvents & {
         isInterstitialSupported?: boolean;
@@ -175,6 +175,14 @@ interface PlaygamaBridgeSDK {
         showRewarded?: (placement?: string | null) => void;
     };
     storage?: PlaygamaStorage;
+}
+/**
+ * The level a Playgama lifecycle message refers to (Bridge's optional `world` and `level`), e.g. a city and a day.
+ * Bridge records each `level_*` message with it in its own analytics.
+ */
+export interface PortalLevel {
+    world?: string;
+    level?: string;
 }
 /** An `onEvent` payload of the GameDistribution and GameMonetize SDKs (`SDK_GAME_PAUSE`, `SDK_GAME_START`, ...). */
 export interface NetworkSdkEvent {
@@ -297,6 +305,9 @@ export declare class PortalBridge<TIap extends string = string> {
     private netRewardSeen;
     private netAdDone;
     private pgSdk;
+    /** A Playgama level is open: `level_started` was sent and no `level_completed` / `level_failed` since. */
+    private pgLevelOpen;
+    private pgLevel;
     private pgAdListener;
     private hostPaused;
     /** False while Playgama has turned the game's audio off. */
@@ -383,6 +394,18 @@ export declare class PortalBridge<TIap extends string = string> {
     setLoadingProgress(percent: number): void;
     signalReady(): void;
     setGameplayActive(active: boolean): void;
+    /**
+     * Names the current level (e.g. `{ world: 'city-1', level: '3' }`) for the Playgama lifecycle messages that follow;
+     * set it before gameplay starts on that level.
+     */
+    setLevel(level: PortalLevel): void;
+    /** The player finished the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
+    levelCompleted(): void;
+    /** The player lost the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
+    levelFailed(): void;
+    private endLevel;
+    /** Bridge answers off-portal or unsupported messages with a rejected promise; they never reach the game. */
+    private playgamaMessage;
     gameplayStart(): void;
     gameplayStop(): void;
     happytime(): void;

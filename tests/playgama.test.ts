@@ -24,8 +24,8 @@ function playgamaFake(overrides: { platform?: object; advertisement?: object; st
     platform: {
       on,
       language: 'zh-CN',
-      sendMessage: (message: string) => {
-        calls.push(`message:${message}`);
+      sendMessage: (message: string, options?: object) => {
+        calls.push(options && Object.keys(options).length ? `message:${message}:${JSON.stringify(options)}` : `message:${message}`);
         return Promise.reject(new Error('not on a portal'));
       },
       ...overrides.platform,
@@ -95,6 +95,44 @@ test('Playgama boots through Bridge and relays language, loading, game_ready, li
   assert.deepEqual(fake.calls, ['initialize', 'progress:42', 'message:game_ready']);
   // Ad events outside an ad flow are ignored.
   fake.emit('interstitial_state_changed', 'closed');
+});
+
+test('Playgama lifecycle: level_started once, paused/resumed around stops, completed/failed reopen the next level', async (t) => {
+  const fake = playgamaFake();
+  const { bridge } = await playgamaBridge(t, fake.bridge);
+  bridge.signalReady();
+  bridge.levelCompleted();
+  bridge.gameplayStop();
+  bridge.gameplayStart();
+  bridge.gameplayStart();
+  bridge.gameplayStop();
+  bridge.gameplayStart();
+  bridge.setGameplayActive(false);
+  bridge.setLevel({ world: 'city-1', level: '1' });
+  bridge.levelCompleted();
+  bridge.setLevel({ world: 'city-1', level: '2' });
+  bridge.gameplayStart();
+  bridge.levelFailed();
+  bridge.levelFailed();
+  await new Promise((resolve) => setImmediate(resolve));
+  const level = (n: string) => `:{"world":"city-1","level":"${n}"}`;
+  assert.deepEqual(fake.calls, [
+    'initialize', 'message:game_ready',
+    'message:level_started', 'message:level_paused', 'message:level_resumed', 'message:level_paused',
+    `message:level_completed${level('1')}`,
+    `message:level_started${level('2')}`,
+    `message:level_failed${level('2')}`, `message:level_started${level('2')}`,
+    `message:level_failed${level('2')}`, `message:level_started${level('2')}`,
+  ]);
+
+  // A Bridge that throws or has no sendMessage never breaks gameplay calls.
+  fake.bridge.platform.sendMessage = () => {
+    throw new Error('not supported');
+  };
+  bridge.gameplayStop();
+  (fake.bridge.platform as { sendMessage?: unknown }).sendMessage = undefined;
+  bridge.gameplayStart();
+  bridge.levelCompleted();
 });
 
 test('Playgama ads: too-early failures, shown interstitials and every rewarded outcome', async (t) => {
