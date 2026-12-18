@@ -881,20 +881,24 @@ export class PortalBridge<TIap extends string = string> {
     this.pgLevel = { ...level };
   }
 
-  /** The player finished the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
-  levelCompleted(): void {
-    this.endLevel('level_completed');
+  /**
+   * The player finished the current level; `next` names the one after it. The next `gameplayStart()` sends Playgama
+   * `level_started` again.
+   */
+  levelCompleted(next?: PortalLevel): void {
+    this.endLevel('level_completed', next);
   }
 
-  /** The player lost the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
-  levelFailed(): void {
-    this.endLevel('level_failed');
+  /** The player lost the current level; as `levelCompleted()`. */
+  levelFailed(next?: PortalLevel): void {
+    this.endLevel('level_failed', next);
   }
 
-  private endLevel(message: 'level_completed' | 'level_failed'): void {
+  private endLevel(message: 'level_completed' | 'level_failed', next?: PortalLevel): void {
     if (!this.pgLevelOpen) return;
     this.pgLevelOpen = false;
     this.playgamaMessage(message);
+    if (next) this.setLevel(next);
     // A level that ends during play starts the next one at once.
     if (this.gameplayActive) {
       this.playgamaMessage('level_started');

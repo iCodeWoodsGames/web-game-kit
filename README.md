@@ -121,7 +121,7 @@ Add `"playgama"` to `portals` and put Playgama's `playgama-bridge-config.json` n
 - **Pause and audio**: `onAdPause` also follows the platform's `pause_state_changed`. The new optional `onHostAudio(enabled)` hook (and `hostAudioEnabled`) follows `audio_state_changed`: mute while `false`, on top of the player's own setting.
 - **Ads**: Bridge paces ads itself and answers a too-early or unsupported request with `failed` at once, so `requestMidgameAd()` simply returns false. `requestRewardedAd()` rewards only on Bridge's `rewarded` state; `closed` after `opened` is `cancelled`, `failed` is `unavailable`. Hide rewarded buttons when `supportsRewardedAds()` is false.
 - **Links**: `supportsExternalLinks()` follows `platform.isExternalLinksAllowed` on the live Bridge.
-- **Lifecycle messages**: Bridge records the recommended `level_*` messages in its analytics (mini-mart-rush#307). The first `gameplayStart()` sends `level_started`, every `gameplayStop()` sends `level_paused` and every later start sends `level_resumed`. Call `levelCompleted()` or `levelFailed()` when a level ends: the next start sends `level_started` again, at once if play goes on. `setLevel({ world, level })` names the level for the messages that follow.
+- **Lifecycle messages**: Bridge records the recommended `level_*` messages in its analytics (mini-mart-rush#307). The first `gameplayStart()` sends `level_started`, every `gameplayStop()` sends `level_paused` and every later start sends `level_resumed`. Call `levelCompleted(next?)` or `levelFailed(next?)` when a level ends: the next start sends `level_started` again, at once if play goes on. `setLevel({ world, level })` names the level for the messages that follow; `next` renames it for the level after the one that ended.
 
 GameAnalytics uses `GA_GAME_KEY` / `GA_SECRET_KEY` or per-portal overrides in the shell or gitignored `.env.analytics.local`: `GA_CRAZYGAMES_*`, `GA_ITCH_*`, `GA_GAMEJOLT_*`. Y8 ignores analytics keys. Legacy Poki remains zero-external by default; legacy Playhop keeps its isolated Metrica path.
 
@@ -183,7 +183,7 @@ if (sender.enabled) {
 
 ## Upgrade from v1.9.0
 
-Install the v1.9.1 tag. Playgama now hears `level_started`, `level_paused` and `level_resumed` from `gameplayStart()` / `gameplayStop()` (mini-mart-rush#307). Optionally call `setLevel()`, `levelCompleted()` and `levelFailed()` where a level, day or round ends; other portals ignore them.
+Install the v1.9.1 tag. Playgama now hears `level_started`, `level_paused` and `level_resumed` from `gameplayStart()` / `gameplayStop()` (mini-mart-rush#307). Optionally call `setLevel()` at boot and `levelCompleted(next)` / `levelFailed(next)` where a level, day or round ends; other portals ignore them.
 
 ## Upgrade from v1.8.0
 

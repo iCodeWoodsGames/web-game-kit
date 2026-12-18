@@ -399,10 +399,13 @@ export declare class PortalBridge<TIap extends string = string> {
      * set it before gameplay starts on that level.
      */
     setLevel(level: PortalLevel): void;
-    /** The player finished the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
-    levelCompleted(): void;
-    /** The player lost the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
-    levelFailed(): void;
+    /**
+     * The player finished the current level; `next` names the one after it. The next `gameplayStart()` sends Playgama
+     * `level_started` again.
+     */
+    levelCompleted(next?: PortalLevel): void;
+    /** The player lost the current level; as `levelCompleted()`. */
+    levelFailed(next?: PortalLevel): void;
     private endLevel;
     /** Bridge answers off-portal or unsupported messages with a rejected promise; they never reach the game. */
     private playgamaMessage;

@@ -619,19 +619,24 @@ export class PortalBridge {
     setLevel(level) {
         this.pgLevel = { ...level };
     }
-    /** The player finished the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
-    levelCompleted() {
-        this.endLevel('level_completed');
+    /**
+     * The player finished the current level; `next` names the one after it. The next `gameplayStart()` sends Playgama
+     * `level_started` again.
+     */
+    levelCompleted(next) {
+        this.endLevel('level_completed', next);
     }
-    /** The player lost the current level; the next `gameplayStart()` sends Playgama `level_started` again. */
-    levelFailed() {
-        this.endLevel('level_failed');
+    /** The player lost the current level; as `levelCompleted()`. */
+    levelFailed(next) {
+        this.endLevel('level_failed', next);
     }
-    endLevel(message) {
+    endLevel(message, next) {
         if (!this.pgLevelOpen)
             return;
         this.pgLevelOpen = false;
         this.playgamaMessage(message);
+        if (next)
+            this.setLevel(next);
         // A level that ends during play starts the next one at once.
         if (this.gameplayActive) {
             this.playgamaMessage('level_started');

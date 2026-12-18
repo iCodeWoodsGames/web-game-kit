@@ -109,11 +109,10 @@ test('Playgama lifecycle: level_started once, paused/resumed around stops, compl
   bridge.gameplayStart();
   bridge.setGameplayActive(false);
   bridge.setLevel({ world: 'city-1', level: '1' });
-  bridge.levelCompleted();
-  bridge.setLevel({ world: 'city-1', level: '2' });
+  bridge.levelCompleted({ world: 'city-1', level: '2' });
   bridge.gameplayStart();
   bridge.levelFailed();
-  bridge.levelFailed();
+  bridge.levelFailed({ world: 'city-1', level: '3' });
   await new Promise((resolve) => setImmediate(resolve));
   const level = (n: string) => `:{"world":"city-1","level":"${n}"}`;
   assert.deepEqual(fake.calls, [
@@ -122,7 +121,7 @@ test('Playgama lifecycle: level_started once, paused/resumed around stops, compl
     `message:level_completed${level('1')}`,
     `message:level_started${level('2')}`,
     `message:level_failed${level('2')}`, `message:level_started${level('2')}`,
-    `message:level_failed${level('2')}`, `message:level_started${level('2')}`,
+    `message:level_failed${level('2')}`, `message:level_started${level('3')}`,
   ]);
 
   // A Bridge that throws or has no sendMessage never breaks gameplay calls.
