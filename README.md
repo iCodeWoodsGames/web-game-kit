@@ -17,7 +17,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.9.0
+npm install github:iCodeWoodsGames/web-game-kit#v1.9.1
 ```
 
 ## Quickstart
