@@ -17,7 +17,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.9.1
+npm install github:iCodeWoodsGames/web-game-kit#v1.10.0
 ```
 
 ## Quickstart
@@ -187,7 +187,7 @@ if (sender.enabled) {
 
 ## Upgrade from v1.9.1
 
-Install the v1.10.0 tag (next daily release; until then main). Nothing changes unless a game passes `y8Accounts: true` (see Y8 accounts above); a Y8 login button must then pass the game's own Y8 wording checks.
+Install the v1.10.0 tag. Nothing changes unless a game passes `y8Accounts: true` (see Y8 accounts above); a Y8 login button must then pass the game's own Y8 wording checks.
 
 ## Upgrade from v1.9.0
 
