@@ -241,6 +241,8 @@ Use the bridge and feedback helpers instead of local target unions or hardcoded 
 
 ## Layout gate (`/layout-gate`)
 
+The cases behind its checks, the stress runner and the iOS smoke (frame scaling, canvas font floors, focus loss in a portal frame, WebKit memory) are in [docs/RULES.md](docs/RULES.md).
+
 Playwright comes from the game (`devDependencies`), as for the stress runner. The game writes one script (model: `mini-mart-rush/scripts/layout-audit.mjs`) that says how to reach each screen; the kit does the rest:
 
 ```js
