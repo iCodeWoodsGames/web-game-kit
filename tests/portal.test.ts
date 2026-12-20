@@ -1299,3 +1299,98 @@ test('a pause the network SDK never ends is released after adTimeoutMs and repor
   t.mock.timers.tick(35_000);
   assert.deepEqual([gm.paused, errors.length], [[true, false, true, false], 1], 'a pause the SDK ends arms nothing');
 });
+
+test('Y8 accounts: opt-in autoLogin, login from the click, auth listeners, achievements by title, scores and the leaderboard', async (t) => {
+  const errors: string[] = [];
+  const analytics = { trackError: (_kind: string, message: string) => errors.push(message) } as unknown as PlatformAnalytics;
+  let auth: (user: { pid: string; nickname: string } | null) => void = () => {};
+  const awarded: unknown[] = [];
+  const scores: unknown[] = [];
+  const boards: unknown[] = [];
+  const calls: unknown[] = [];
+  let loginCalls = 0;
+  let list: unknown = [
+    { achievement: 'First Win', achievementkey: 'k1' },
+    { achievement: 'Owned', achievementkey: 'k2', player: { playerid: 'p' } },
+    { achievement: 'Dup', achievementkey: 'k3' },
+    { achievement: 'Broken', achievementkey: 'k4' },
+  ];
+  const sdk: Record<string, unknown> = {
+    init: (...args: unknown[]) => calls.push(args),
+    login: () => { loginCalls += 1; },
+    onAuth: (cb: typeof auth) => { auth = cb; },
+    getUser: () => null,
+    getAchievements: async () => { if (list instanceof Error) throw list; return list; },
+    awardAchievement: async (award: { achievement: string }) => {
+      if (award.achievement === 'Dup') throw { code: 505, message: 'already' };
+      if (award.achievement === 'Broken') throw 'not signed in';
+      awarded.push(award);
+    },
+    saveLeaderboardScore: async (score: { points: number }) => { if (score.points === 13) throw new Error('207'); scores.push(score); },
+    showLeaderboard: async (opts: { table: string }) => { if (opts.table === 'bad') throw null; boards.push(opts); },
+  };
+  const bridge = await bridgeOn(t, y8Page(sdk).win, { y8Accounts: true, analytics });
+  assert.deepEqual(calls[0], [{ appId: 'app', autoLogin: true }, { gameId: 'game' }]);
+  assert.equal(bridge.y8AccountsAvailable(), true);
+  assert.deepEqual(await bridge.y8AwardAchievements(['First Win']), { 'First Win': 'guest' });
+  assert.equal(await bridge.y8SaveScore('fastest', 40, false), false);
+
+  const seen: unknown[] = [];
+  const stop = bridge.onY8Auth((user) => seen.push(user?.nickname ?? null));
+  assert.equal(bridge.y8Login(), true);
+  assert.equal(loginCalls, 1);
+  auth({ pid: 'p1', nickname: 'Liu' });
+  auth({ pid: 'p1', nickname: 'Liu' });
+  assert.deepEqual([seen, bridge.y8Player()?.pid], [['Liu'], 'p1']);
+  const late: unknown[] = [];
+  bridge.onY8Auth((user) => late.push(user?.pid));
+  assert.deepEqual(late, ['p1']);
+
+  assert.deepEqual(await bridge.y8AwardAchievements(['First Win', 'Owned', 'Dup', 'Broken', 'Missing']), {
+    'First Win': 'awarded', Owned: 'owned', Dup: 'owned', Broken: 'failed', Missing: 'unavailable',
+  });
+  assert.deepEqual(awarded, [{ achievement: 'First Win', achievementKey: 'k1', overwrite: false, allowDuplicates: false }]);
+  assert.deepEqual(await bridge.y8AwardAchievements([]), {});
+  list = new Error('offline');
+  assert.deepEqual(await bridge.y8AwardAchievements(['First Win']), { 'First Win': 'failed' });
+
+  assert.equal(await bridge.y8SaveScore('fastest', 40.4, false), true);
+  assert.equal(await bridge.y8SaveScore('fastest', 0.2), false);
+  assert.equal(await bridge.y8SaveScore('fastest', Number.NaN), false);
+  assert.equal(await bridge.y8SaveScore('fastest', 13), false);
+  assert.deepEqual(scores, [{ table: 'fastest', points: 40, allowDuplicates: false, highest: false }]);
+  assert.equal(await bridge.y8ShowLeaderboard('fastest', false), true);
+  assert.equal(await bridge.y8ShowLeaderboard('bad'), false);
+  assert.deepEqual(boards, [{ table: 'fastest', highest: false }]);
+
+  auth(null);
+  auth({ pid: '', nickname: 'nobody' });
+  stop();
+  auth({ pid: 'p2', nickname: 'Cao' });
+  assert.deepEqual([seen, late], [['Liu', null], ['p1', undefined, 'p2']]);
+  sdk.login = () => { throw new Error('popup blocked'); };
+  assert.equal(bridge.y8Login(), false);
+  assert.deepEqual(errors, [
+    'Y8 award failed: not signed in', 'Y8 achievements failed: offline', 'Y8 score failed: 207',
+    'Y8 leaderboard failed: null', 'Y8 login failed: popup blocked',
+  ]);
+
+  // Signed in at boot through autoLogin; an SDK without onAuth or award support degrades to 'unavailable'.
+  const signedIn = await bridgeOn(t, y8Page({ init() {}, login() {}, getUser: () => ({ pid: 'p9', nickname: 'Sun' }) }).win, { y8Accounts: true });
+  assert.equal(signedIn.y8Player()?.nickname, 'Sun');
+  assert.deepEqual(await signedIn.y8AwardAchievements(['First Win']), { 'First Win': 'unavailable' });
+  assert.equal(await signedIn.y8SaveScore('fastest', 5), false);
+  assert.equal(await signedIn.y8ShowLeaderboard('fastest'), false);
+  const bare = await bridgeOn(t, y8Page({ init() {}, login() {} }).win, { y8Accounts: true });
+  assert.equal(bare.y8Player(), null);
+  await bridgeOn(t, y8Page({ init() {}, login() {}, getUser: () => { throw new Error('storage'); } }).win, { y8Accounts: true });
+
+  // Off by default, on other portals and without a login function: no prompts, nothing sent.
+  const off = await bridgeOn(t, y8Page(sdk).win);
+  assert.deepEqual([calls.at(-1), off.y8AccountsAvailable(), off.y8Login(), off.y8Player()], [[{ appId: 'app', autoLogin: false }, { gameId: 'game' }], false, false, null]);
+  assert.deepEqual(await off.y8AwardAchievements(['First Win']), { 'First Win': 'unavailable' });
+  assert.deepEqual([await off.y8SaveScore('fastest', 5), await off.y8ShowLeaderboard('fastest')], [false, false]);
+  const noLogin = await bridgeOn(t, y8Page({ init() {} }).win, { y8Accounts: true });
+  assert.equal(noLogin.y8AccountsAvailable(), false);
+  assert.equal(createPortalBridge({ y8Accounts: true }).y8AccountsAvailable(), false);
+});

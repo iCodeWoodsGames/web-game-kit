@@ -179,6 +179,8 @@ export class PortalBridge {
     pokiSdk = null;
     y8Sdk = null;
     y8AdsEnabled = false;
+    y8User = null;
+    y8AuthListeners = new Set();
     gpSdk = null;
     gpPauseSeen = false;
     gpLoaded;
@@ -211,6 +213,7 @@ export class PortalBridge {
     adTimeoutMs;
     analytics;
     y8Config;
+    y8Accounts;
     storageKeys;
     constructor(opts = {}) {
         this.midgameCooldownMs = Math.max(180_000, opts.midgameCooldownMs ?? 185_000);
@@ -224,6 +227,7 @@ export class PortalBridge {
         this.adTimeoutMs = opts.adTimeoutMs ?? 35_000;
         this.analytics = opts.analytics;
         this.y8Config = opts.y8;
+        this.y8Accounts = opts.y8Accounts ?? false;
         this.storageKeys = opts.storageKeys ?? [];
     }
     /** Replacing the hooks while the game is paused (a GameMonetize splash at boot, an ad) reports the pause again. */
@@ -470,17 +474,140 @@ export class PortalBridge {
                 window.addEventListener('y8sdk.ready', onReady, { once: true });
                 window.y8?.emitReadyEvent();
             });
-            const ready = await withTimeout(Promise.resolve(sdk.init({ appId: config.appId, autoLogin: false }, config.gameId ? { gameId: config.gameId } : undefined)).then(() => true), false, this.initTimeoutMs);
+            const ready = await withTimeout(Promise.resolve(sdk.init({ appId: config.appId, autoLogin: this.y8Accounts }, config.gameId ? { gameId: config.gameId } : undefined)).then(() => true), false, this.initTimeoutMs);
             if (!ready)
                 throw new Error('Y8 SDK initialization failed or timed out');
             this.y8Sdk = sdk;
             this.provider = 'y8';
             this.sdkReady = true;
             this.y8AdsEnabled = Boolean(config.gameId && sdk.showAd);
+            if (this.y8Accounts)
+                this.watchY8Auth(sdk);
             return true;
         }
         catch (error) {
             this.analytics?.trackError('runtime', `Portal SDK initialization: ${String(error)}`, 'portal');
+            return false;
+        }
+    }
+    watchY8Auth(sdk) {
+        try {
+            sdk.onAuth?.((user) => this.setY8User(user));
+            this.setY8User(sdk.getUser?.() ?? null);
+        }
+        catch (error) {
+            this.trackY8Error('auth', error);
+        }
+    }
+    setY8User(user) {
+        const next = user?.pid ? user : null;
+        if (next?.pid === this.y8User?.pid)
+            return;
+        this.y8User = next;
+        for (const listener of this.y8AuthListeners)
+            listener(next);
+    }
+    trackY8Error(what, error) {
+        this.analytics?.trackError('runtime', `Y8 ${what} failed: ${String(error?.message ?? error)}`, 'portal');
+    }
+    /** True on Y8 with `y8Accounts` on and an SDK that signs players in: show the optional Y8 login button only then. */
+    y8AccountsAvailable() {
+        return this.y8Accounts && Boolean(this.y8Sdk?.login);
+    }
+    /** The signed-in Y8 player, or null for guests and on every other portal. */
+    y8Player() {
+        return this.y8User;
+    }
+    /**
+     * Opens Y8 sign-in. Call it first thing in the click handler: away from y8.com Y8 signs in through a popup, which
+     * browsers allow only while the click is fresh. Returns false when Y8 accounts are unavailable.
+     */
+    y8Login() {
+        if (!this.y8AccountsAvailable())
+            return false;
+        try {
+            this.y8Sdk.login();
+            return true;
+        }
+        catch (error) {
+            this.trackY8Error('login', error);
+            return false;
+        }
+    }
+    /** Calls `listener` on every Y8 sign-in and sign-out (`null`), and at once when a player is already signed in. Returns an unsubscribe function. */
+    onY8Auth(listener) {
+        this.y8AuthListeners.add(listener);
+        if (this.y8User)
+            listener(this.y8User);
+        return () => {
+            this.y8AuthListeners.delete(listener);
+        };
+    }
+    /**
+     * Unlocks Y8 achievements by their English titles in the Y8 Developer Portal (keys are looked up, never hardcoded).
+     * Call it after the in-game unlock and again with every unlocked title on sign-in; owned ones are skipped.
+     */
+    async y8AwardAchievements(titles) {
+        const all = (result) => Object.fromEntries(titles.map((title) => [title, result]));
+        const sdk = this.y8AccountsAvailable() ? this.y8Sdk : null;
+        if (!sdk?.getAchievements || !sdk.awardAchievement)
+            return all('unavailable');
+        if (!this.y8User || titles.length === 0)
+            return all('guest');
+        let list;
+        try {
+            list = await sdk.getAchievements();
+        }
+        catch (error) {
+            this.trackY8Error('achievements', error);
+            return all('failed');
+        }
+        const results = {};
+        for (const title of titles) {
+            const entry = list.find((item) => item.achievement === title);
+            if (!entry || entry.player != null) {
+                results[title] = entry ? 'owned' : 'unavailable';
+                continue;
+            }
+            try {
+                await sdk.awardAchievement({ achievement: title, achievementKey: entry.achievementkey, overwrite: false, allowDuplicates: false });
+                results[title] = 'awarded';
+            }
+            catch (error) {
+                // 505: the player already has it (https://docs.y8.com/sdk/achievements/).
+                results[title] = Number(error?.code) === 505 ? 'owned' : 'failed';
+                if (results[title] === 'failed')
+                    this.trackY8Error('award', error);
+            }
+        }
+        return results;
+    }
+    /** Saves a signed-in player's score (Y8 keeps the best per player); `highest: false` when lower is better. */
+    async y8SaveScore(table, points, highest = true) {
+        const sdk = this.y8AccountsAvailable() ? this.y8Sdk : null;
+        const rounded = Math.round(points);
+        if (!sdk?.saveLeaderboardScore || !this.y8User || !(rounded > 0))
+            return false;
+        try {
+            await sdk.saveLeaderboardScore({ table, points: rounded, allowDuplicates: false, highest });
+            return true;
+        }
+        catch (error) {
+            this.trackY8Error('score', error);
+            return false;
+        }
+    }
+    /** Opens Y8's leaderboard overlay (guests may view it); resolves true once the player closes it. */
+    async y8ShowLeaderboard(table, highest = true) {
+        const sdk = this.y8AccountsAvailable() ? this.y8Sdk : null;
+        if (!sdk?.showLeaderboard)
+            return false;
+        try {
+            await sdk.showLeaderboard({ table, highest });
+            return true;
+        }
+        catch (error) {
+            this.trackY8Error('leaderboard', error);
             return false;
         }
     }

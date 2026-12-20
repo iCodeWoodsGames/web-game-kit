@@ -95,8 +95,35 @@ export interface Y8Config {
   gameId?: string;
 }
 
+/** The signed-in Y8 player (https://docs.y8.com/sdk/authentication/); display data only, never proof of identity. */
+export interface Y8User {
+  pid: string;
+  nickname: string;
+}
+
+/**
+ * `awarded`: newly unlocked; `owned`: the player already had it; `guest`: nobody is signed in; `unavailable`: no Y8
+ * accounts or no achievement with that title (new ones take up to 2 h to appear); `failed`: any other SDK error.
+ */
+export type Y8AwardResult = 'awarded' | 'owned' | 'guest' | 'unavailable' | 'failed';
+
+interface Y8Achievement {
+  achievement: string;
+  achievementkey: string;
+  player?: unknown;
+}
+
 interface Y8SDK {
-  init: (app: { appId: string; autoLogin: false }, ads?: { gameId: string }) => void | Promise<void>;
+  init: (app: { appId: string; autoLogin: boolean }, ads?: { gameId: string }) => void | Promise<void>;
+  login?: () => unknown;
+  onAuth?: (callback: (user: Y8User | null) => void) => unknown;
+  getUser?: () => Y8User | null;
+  getAchievements?: () => Promise<Y8Achievement[]>;
+  awardAchievement?: (award: {
+    achievement: string; achievementKey: string; overwrite: false; allowDuplicates: false;
+  }) => Promise<unknown>;
+  saveLeaderboardScore?: (score: { table: string; points: number; allowDuplicates: false; highest: boolean }) => Promise<unknown>;
+  showLeaderboard?: (opts: { table: string; highest: boolean }) => Promise<unknown>;
   showAd?: (opts: {
     type: 'next' | 'reward';
     name: string;
@@ -372,8 +399,14 @@ export interface PortalBridgeOptions<TIap extends string = string> {
   adTimeoutMs?: number;
   /** Optional analytics instance to auto-track ad & midgame funnel events. */
   analytics?: PlatformAnalytics;
-  /** Overrides the Y8 config injected by web-game-pack. Automatic account login is always disabled. */
+  /** Overrides the Y8 config injected by web-game-pack. */
   y8?: Y8Config;
+  /**
+   * Y8 accounts for achievements and leaderboards (default: false): initialises Y8 with `autoLogin: true` and enables
+   * `y8Login()`, `onY8Auth()`, `y8AwardAchievements()`, `y8SaveScore()` and `y8ShowLeaderboard()`. Guests never see a
+   * prompt; the game shows its own optional Y8 login button only while `y8AccountsAvailable()`.
+   */
+  y8Accounts?: boolean;
   /**
    * Playgama: every `safeStorage` key the game reads. `init()` loads them in one Bridge `storage.get` before the game
    * boots; from then on `safeStorage` reads memory and writes only to Bridge storage.
@@ -445,6 +478,8 @@ export class PortalBridge<TIap extends string = string> {
   private pokiSdk: PokiSDK | null = null;
   private y8Sdk: Y8SDK | null = null;
   private y8AdsEnabled = false;
+  private y8User: Y8User | null = null;
+  private readonly y8AuthListeners = new Set<(user: Y8User | null) => void>();
   private gpSdk: GamePixSDK | null = null;
   private gpPauseSeen = false;
   private gpLoaded: Promise<unknown> | undefined;
@@ -477,6 +512,7 @@ export class PortalBridge<TIap extends string = string> {
   private readonly adTimeoutMs: number;
   private readonly analytics?: PlatformAnalytics;
   private readonly y8Config?: Y8Config;
+  private readonly y8Accounts: boolean;
   private readonly storageKeys: readonly string[];
 
   constructor(opts: PortalBridgeOptions<TIap> = {}) {
@@ -491,6 +527,7 @@ export class PortalBridge<TIap extends string = string> {
     this.adTimeoutMs = opts.adTimeoutMs ?? 35_000;
     this.analytics = opts.analytics;
     this.y8Config = opts.y8;
+    this.y8Accounts = opts.y8Accounts ?? false;
     this.storageKeys = opts.storageKeys ?? [];
   }
 
@@ -730,7 +767,7 @@ export class PortalBridge<TIap extends string = string> {
       });
       const ready = await withTimeout(
         Promise.resolve(sdk.init(
-          { appId: config.appId, autoLogin: false },
+          { appId: config.appId, autoLogin: this.y8Accounts },
           config.gameId ? { gameId: config.gameId } : undefined,
         )).then(() => true),
         false,
@@ -741,9 +778,126 @@ export class PortalBridge<TIap extends string = string> {
       this.provider = 'y8';
       this.sdkReady = true;
       this.y8AdsEnabled = Boolean(config.gameId && sdk.showAd);
+      if (this.y8Accounts) this.watchY8Auth(sdk);
       return true;
     } catch (error) {
       this.analytics?.trackError('runtime', `Portal SDK initialization: ${String(error)}`, 'portal');
+      return false;
+    }
+  }
+
+  private watchY8Auth(sdk: Y8SDK): void {
+    try {
+      sdk.onAuth?.((user) => this.setY8User(user));
+      this.setY8User(sdk.getUser?.() ?? null);
+    } catch (error) {
+      this.trackY8Error('auth', error);
+    }
+  }
+
+  private setY8User(user: Y8User | null | undefined): void {
+    const next = user?.pid ? user : null;
+    if (next?.pid === this.y8User?.pid) return;
+    this.y8User = next;
+    for (const listener of this.y8AuthListeners) listener(next);
+  }
+
+  private trackY8Error(what: string, error: unknown): void {
+    this.analytics?.trackError('runtime', `Y8 ${what} failed: ${String((error as { message?: unknown } | null)?.message ?? error)}`, 'portal');
+  }
+
+  /** True on Y8 with `y8Accounts` on and an SDK that signs players in: show the optional Y8 login button only then. */
+  y8AccountsAvailable(): boolean {
+    return this.y8Accounts && Boolean(this.y8Sdk?.login);
+  }
+
+  /** The signed-in Y8 player, or null for guests and on every other portal. */
+  y8Player(): Y8User | null {
+    return this.y8User;
+  }
+
+  /**
+   * Opens Y8 sign-in. Call it first thing in the click handler: away from y8.com Y8 signs in through a popup, which
+   * browsers allow only while the click is fresh. Returns false when Y8 accounts are unavailable.
+   */
+  y8Login(): boolean {
+    if (!this.y8AccountsAvailable()) return false;
+    try {
+      this.y8Sdk!.login!();
+      return true;
+    } catch (error) {
+      this.trackY8Error('login', error);
+      return false;
+    }
+  }
+
+  /** Calls `listener` on every Y8 sign-in and sign-out (`null`), and at once when a player is already signed in. Returns an unsubscribe function. */
+  onY8Auth(listener: (user: Y8User | null) => void): () => void {
+    this.y8AuthListeners.add(listener);
+    if (this.y8User) listener(this.y8User);
+    return () => {
+      this.y8AuthListeners.delete(listener);
+    };
+  }
+
+  /**
+   * Unlocks Y8 achievements by their English titles in the Y8 Developer Portal (keys are looked up, never hardcoded).
+   * Call it after the in-game unlock and again with every unlocked title on sign-in; owned ones are skipped.
+   */
+  async y8AwardAchievements(titles: readonly string[]): Promise<Record<string, Y8AwardResult>> {
+    const all = (result: Y8AwardResult) => Object.fromEntries(titles.map((title) => [title, result]));
+    const sdk = this.y8AccountsAvailable() ? this.y8Sdk! : null;
+    if (!sdk?.getAchievements || !sdk.awardAchievement) return all('unavailable');
+    if (!this.y8User || titles.length === 0) return all('guest');
+    let list: Y8Achievement[];
+    try {
+      list = await sdk.getAchievements();
+    } catch (error) {
+      this.trackY8Error('achievements', error);
+      return all('failed');
+    }
+    const results: Record<string, Y8AwardResult> = {};
+    for (const title of titles) {
+      const entry = list.find((item) => item.achievement === title);
+      if (!entry || entry.player != null) {
+        results[title] = entry ? 'owned' : 'unavailable';
+        continue;
+      }
+      try {
+        await sdk.awardAchievement({ achievement: title, achievementKey: entry.achievementkey, overwrite: false, allowDuplicates: false });
+        results[title] = 'awarded';
+      } catch (error) {
+        // 505: the player already has it (https://docs.y8.com/sdk/achievements/).
+        results[title] = Number((error as { code?: unknown } | null)?.code) === 505 ? 'owned' : 'failed';
+        if (results[title] === 'failed') this.trackY8Error('award', error);
+      }
+    }
+    return results;
+  }
+
+  /** Saves a signed-in player's score (Y8 keeps the best per player); `highest: false` when lower is better. */
+  async y8SaveScore(table: string, points: number, highest = true): Promise<boolean> {
+    const sdk = this.y8AccountsAvailable() ? this.y8Sdk! : null;
+    const rounded = Math.round(points);
+    if (!sdk?.saveLeaderboardScore || !this.y8User || !(rounded > 0)) return false;
+    try {
+      await sdk.saveLeaderboardScore({ table, points: rounded, allowDuplicates: false, highest });
+      return true;
+    } catch (error) {
+      this.trackY8Error('score', error);
+      return false;
+    }
+  }
+
+  /** Opens Y8's leaderboard overlay (guests may view it); resolves true once the player closes it. */
+  async y8ShowLeaderboard(table: string, highest = true): Promise<boolean> {
+    const sdk = this.y8AccountsAvailable() ? this.y8Sdk! : null;
+    if (!sdk?.showLeaderboard) return false;
+    try {
+      await sdk.showLeaderboard({ table, highest });
+      return true;
+    } catch (error) {
+      this.trackY8Error('leaderboard', error);
       return false;
     }
   }

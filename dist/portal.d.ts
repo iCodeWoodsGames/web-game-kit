@@ -97,13 +97,48 @@ export interface Y8Config {
     /** Omit for an ad-free Y8 build. Obtain both IDs from Y8's SDK Initialization page. */
     gameId?: string;
 }
+/** The signed-in Y8 player (https://docs.y8.com/sdk/authentication/); display data only, never proof of identity. */
+export interface Y8User {
+    pid: string;
+    nickname: string;
+}
+/**
+ * `awarded`: newly unlocked; `owned`: the player already had it; `guest`: nobody is signed in; `unavailable`: no Y8
+ * accounts or no achievement with that title (new ones take up to 2 h to appear); `failed`: any other SDK error.
+ */
+export type Y8AwardResult = 'awarded' | 'owned' | 'guest' | 'unavailable' | 'failed';
+interface Y8Achievement {
+    achievement: string;
+    achievementkey: string;
+    player?: unknown;
+}
 interface Y8SDK {
     init: (app: {
         appId: string;
-        autoLogin: false;
+        autoLogin: boolean;
     }, ads?: {
         gameId: string;
     }) => void | Promise<void>;
+    login?: () => unknown;
+    onAuth?: (callback: (user: Y8User | null) => void) => unknown;
+    getUser?: () => Y8User | null;
+    getAchievements?: () => Promise<Y8Achievement[]>;
+    awardAchievement?: (award: {
+        achievement: string;
+        achievementKey: string;
+        overwrite: false;
+        allowDuplicates: false;
+    }) => Promise<unknown>;
+    saveLeaderboardScore?: (score: {
+        table: string;
+        points: number;
+        allowDuplicates: false;
+        highest: boolean;
+    }) => Promise<unknown>;
+    showLeaderboard?: (opts: {
+        table: string;
+        highest: boolean;
+    }) => Promise<unknown>;
     showAd?: (opts: {
         type: 'next' | 'reward';
         name: string;
@@ -272,8 +307,14 @@ export interface PortalBridgeOptions<TIap extends string = string> {
     adTimeoutMs?: number;
     /** Optional analytics instance to auto-track ad & midgame funnel events. */
     analytics?: PlatformAnalytics;
-    /** Overrides the Y8 config injected by web-game-pack. Automatic account login is always disabled. */
+    /** Overrides the Y8 config injected by web-game-pack. */
     y8?: Y8Config;
+    /**
+     * Y8 accounts for achievements and leaderboards (default: false): initialises Y8 with `autoLogin: true` and enables
+     * `y8Login()`, `onY8Auth()`, `y8AwardAchievements()`, `y8SaveScore()` and `y8ShowLeaderboard()`. Guests never see a
+     * prompt; the game shows its own optional Y8 login button only while `y8AccountsAvailable()`.
+     */
+    y8Accounts?: boolean;
     /**
      * Playgama: every `safeStorage` key the game reads. `init()` loads them in one Bridge `storage.get` before the game
      * boots; from then on `safeStorage` reads memory and writes only to Bridge storage.
@@ -296,6 +337,8 @@ export declare class PortalBridge<TIap extends string = string> {
     private pokiSdk;
     private y8Sdk;
     private y8AdsEnabled;
+    private y8User;
+    private readonly y8AuthListeners;
     private gpSdk;
     private gpPauseSeen;
     private gpLoaded;
@@ -328,6 +371,7 @@ export declare class PortalBridge<TIap extends string = string> {
     private readonly adTimeoutMs;
     private readonly analytics?;
     private readonly y8Config?;
+    private readonly y8Accounts;
     private readonly storageKeys;
     constructor(opts?: PortalBridgeOptions<TIap>);
     /** Replacing the hooks while the game is paused (a GameMonetize splash at boot, an ad) reports the pause again. */
@@ -367,6 +411,29 @@ export declare class PortalBridge<TIap extends string = string> {
      * SDK still attaches later; its own `init()` call is bounded by `initTimeoutMs` from the ready event.
      */
     private attachY8;
+    private watchY8Auth;
+    private setY8User;
+    private trackY8Error;
+    /** True on Y8 with `y8Accounts` on and an SDK that signs players in: show the optional Y8 login button only then. */
+    y8AccountsAvailable(): boolean;
+    /** The signed-in Y8 player, or null for guests and on every other portal. */
+    y8Player(): Y8User | null;
+    /**
+     * Opens Y8 sign-in. Call it first thing in the click handler: away from y8.com Y8 signs in through a popup, which
+     * browsers allow only while the click is fresh. Returns false when Y8 accounts are unavailable.
+     */
+    y8Login(): boolean;
+    /** Calls `listener` on every Y8 sign-in and sign-out (`null`), and at once when a player is already signed in. Returns an unsubscribe function. */
+    onY8Auth(listener: (user: Y8User | null) => void): () => void;
+    /**
+     * Unlocks Y8 achievements by their English titles in the Y8 Developer Portal (keys are looked up, never hardcoded).
+     * Call it after the in-game unlock and again with every unlocked title on sign-in; owned ones are skipped.
+     */
+    y8AwardAchievements(titles: readonly string[]): Promise<Record<string, Y8AwardResult>>;
+    /** Saves a signed-in player's score (Y8 keeps the best per player); `highest: false` when lower is better. */
+    y8SaveScore(table: string, points: number, highest?: boolean): Promise<boolean>;
+    /** Opens Y8's leaderboard overlay (guests may view it); resolves true once the player closes it. */
+    y8ShowLeaderboard(table: string, highest?: boolean): Promise<boolean>;
     /**
      * GamePix defaults `lang()` to `'en'` when its Player has no choice, and offers languages the kit lacks, so only a
      * kit language other than English overrides the game's own (browser) language detection.

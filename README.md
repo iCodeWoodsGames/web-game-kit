@@ -88,9 +88,13 @@ Optional `portal.config.json` in the game root:
 }
 ```
 
-The default list is `crazygames`, `itch`, `y8`, `gamejolt`. An explicit existing list is never rewritten: update it when upgrading. Y8 requires a real `y8.appId`; packing fails with instructions if it is missing. Remove `gameId` entirely for an ad-free Y8 build. The kit sets `autoLogin: false`, installs the `y8sdk.ready` listener before `emitReadyEvent()`, and keeps the game playable when SDK loading or initialization fails. Y8 disallows outbound links even without ads. Game Jolt needs no ad SDK and never exposes native IAP.
+The default list is `crazygames`, `itch`, `y8`, `gamejolt`. An explicit existing list is never rewritten: update it when upgrading. Y8 requires a real `y8.appId`; packing fails with instructions if it is missing. Remove `gameId` entirely for an ad-free Y8 build. The kit sets `autoLogin: false` (unless `y8Accounts`, below), installs the `y8sdk.ready` listener before `emitReadyEvent()`, and keeps the game playable when SDK loading or initialization fails. Y8 disallows outbound links even without ads. Game Jolt needs no ad SDK and never exposes native IAP.
 
 SDK scripts are async (GamePix's excepted, below), and target/config injection precedes the game's scripts. Always `await portal.init()` before `signalReady()` and gameplay. On Y8, `init()` waits at most `sdkLoadTimeoutMs` (default 5 s, never above `initTimeoutMs`) for `y8sdk.ready` and the SDK's own `init()`; after that it resolves standalone so the first screen is never held by a slow SDK. The bridge keeps listening and attaches when Y8 becomes ready, then calls `onLateSdkReady('y8')` once: re-check `portal.hasLiveAds()` there to show ad buttons hidden at boot. A game with its own CSP must permit `https://cdn.y8.com` in `script-src` and Y8's documented connection hosts (`account.y8.com`, `playtomic.y8.com`, `t.y8.com`, `www.y8.com`); this packer does not weaken an existing CSP.
+
+### Y8 accounts: achievements and leaderboards (opt-in)
+
+Pass `y8Accounts: true` to `createPortalBridge()` to initialise Y8 with `autoLogin: true` (sanguo-grand-stratagem#337). Automatic sign-in is not guaranteed, so Y8 asks for an in-game login button: show one only while `portal.y8AccountsAvailable()` and call `portal.y8Login()` as the first statement of its click handler (anything awaited first spends the click and the sign-in popup is blocked). `onY8Auth(listener)` reports every sign-in and sign-out (`null`) and fires at once when a player is already signed in; `y8Player()` returns `{ pid, nickname }` or `null`. `y8AwardAchievements(titles)` unlocks achievements by their English title in the Y8 Developer Portal (keys are read from `getAchievements()`, never hardcoded) and returns `awarded`, `owned`, `guest`, `unavailable` (no such title yet: new entries take up to 2 h) or `failed` per title; call it on each in-game unlock and with every unlocked title on sign-in. `y8SaveScore(table, points, highest)` saves a signed-in player's score (positive integers; Y8 keeps the best one) and `y8ShowLeaderboard(table, highest)` opens Y8's overlay. Guests never see a prompt, and every call is a quiet no-op on other portals.
 
 ### GamePix (opt-in)
 
@@ -180,6 +184,10 @@ if (sender.enabled) {
 - **Privacy text**: say that a typed message is sent only when the player presses Send, and name Umami.
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
+
+## Upgrade from v1.9.1
+
+Install the v1.10.0 tag (next daily release; until then main). Nothing changes unless a game passes `y8Accounts: true` (see Y8 accounts above); a Y8 login button must then pass the game's own Y8 wording checks.
 
 ## Upgrade from v1.9.0
 
