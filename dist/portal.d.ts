@@ -210,6 +210,9 @@ interface PlaygamaBridgeSDK {
         showRewarded?: (placement?: string | null) => void;
     };
     storage?: PlaygamaStorage;
+    analytics?: {
+        send?: (event: string, data?: Record<string, unknown>) => unknown;
+    };
 }
 /**
  * The level a Playgama lifecycle message refers to (Bridge's optional `world` and `level`), e.g. a city and a day.
@@ -268,7 +271,7 @@ export interface PortalHooks<TIap extends string = string> {
     onCloudSaveLoaded?: (rawJson: string) => void;
     onIapRestored?: (ids: TIap[]) => void;
     /**
-     * Called once when a portal SDK attaches after `init()` already resolved standalone (Y8 only today). Re-check
+     * Called once when a portal SDK attaches after `init()` already resolved standalone (Y8, Playgama). Re-check
      * `hasLiveAds()` / `supportsAds()` here to show ad buttons that were hidden at boot.
      */
     onLateSdkReady?: (provider: PortalProvider) => void;
@@ -402,8 +405,13 @@ export declare class PortalBridge<TIap extends string = string> {
     /**
      * Initializes Playgama Bridge before the game boots, then loads `storageKeys` in one call. Bridge storage replaces
      * localStorage only after that load succeeded, so a failed load never overwrites the player's cloud save.
+     * A Bridge slower than `timeoutMs` boots the game standalone and attaches when `initialize()` resolves: ads, pause,
+     * audio and lifecycle messages then reach it, but the session keeps localStorage (no storage swap mid-session).
      */
     private attachPlaygama;
+    /** Catches a late Bridge up on what the game already reported: `game_ready` and an open level. */
+    private attachLatePlaygama;
+    private bindPlaygama;
     private setHostPaused;
     private setHostAudio;
     /**

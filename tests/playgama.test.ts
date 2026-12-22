@@ -13,6 +13,7 @@ type Listener = (value: unknown) => void;
 function playgamaFake(overrides: { platform?: object; advertisement?: object; storage?: object; initialize?: () => Promise<unknown> } = {}) {
   const listeners = new Map<string, Listener>();
   const calls: string[] = [];
+  const sent: string[] = [];
   const adScripts: string[][] = [];
   const on = (event: string, callback: Listener) => listeners.set(event, callback);
   const show = (event: string) => () => {
@@ -39,10 +40,11 @@ function playgamaFake(overrides: { platform?: object; advertisement?: object; st
       ...overrides.advertisement,
     },
     storage: overrides.storage,
+    analytics: { send: (event: string, data: object) => sent.push(`${event}:${JSON.stringify(data)}`) } as { send?: unknown },
     ...(overrides.initialize ? { initialize: overrides.initialize } : {}),
   };
   const emit = (event: string, value: unknown) => listeners.get(event)!(value);
-  return { bridge, calls, adScripts, emit };
+  return { bridge, calls, adScripts, emit, sent };
 }
 
 function analyticsSpy() {
@@ -193,6 +195,88 @@ test('Playgama stays standalone when Bridge is missing, fails or hangs, and othe
   }
   stubGlobals(t, { window: { __PORTAL_TARGET__: 'itch' } });
   assert.equal(new PortalBridge().supportsRewardedAds(), true);
+});
+
+test('Playgama reports Bridge init time once; a throwing or rejecting analytics.send never blocks boot', async (t) => {
+  const fake = playgamaFake();
+  const { bridge } = await playgamaBridge(t, fake.bridge);
+  assert.equal(bridge.provider, 'playgama');
+  assert.match(fake.sent.join(), /^bridge_init:\{"ms":\d+,"late":false\}$/);
+  for (const send of [() => { throw new Error('no analytics'); }, () => Promise.reject(new Error('offline')), undefined]) {
+    const other = playgamaFake();
+    other.bridge.analytics.send = send;
+    assert.equal((await playgamaBridge(t, other.bridge)).bridge.provider, 'playgama');
+  }
+});
+
+test('Playgama attaches a Bridge that initializes after the timeout: game_ready, level, ads, hook; storage stays local', async (t) => {
+  const late = (fake: ReturnType<typeof playgamaFake>) => {
+    let resolveInit!: () => void;
+    fake.bridge.initialize = () => new Promise<number>((resolve) => {
+      resolveInit = () => resolve(fake.calls.push('initialize'));
+    });
+    return () => resolveInit();
+  };
+  const reads: string[] = [];
+  const fake = playgamaFake({ storage: { get: async (keys: string[]) => reads.push(...keys) } });
+  const finishInit = late(fake);
+  const { bridge, lang, local, events } = await playgamaBridge(t, fake.bridge, { initTimeoutMs: 30, storageKeys: ['save'] });
+  assert.equal(lang, null);
+  assert.equal(bridge.provider, 'standalone');
+  assert.deepEqual(events, ['error:Playgama Bridge not ready after 30ms; started standalone']);
+  const attached: string[] = [];
+  bridge.setHooks({ onAdPause: () => undefined, onLateSdkReady: (provider) => attached.push(provider) });
+  bridge.signalReady();
+  bridge.setLevel({ world: 'city-1', level: '1' });
+  bridge.gameplayStart();
+  safeStorage.set('save', 'before');
+
+  finishInit();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.deepEqual(attached, ['playgama']);
+  assert.equal(bridge.provider, 'playgama');
+  assert.ok(bridge.hasLiveAds());
+  assert.deepEqual(fake.calls, ['initialize', 'message:game_ready', 'message:level_started:{"world":"city-1","level":"1"}']);
+  assert.match(fake.sent.join(), /^bridge_init:\{"ms":\d+,"late":true\}$/);
+  bridge.signalReady();
+  fake.adScripts.push(['loading', 'opened', 'closed']);
+  assert.equal(await bridge.requestMidgameAd(), true);
+  safeStorage.set('save', 'after');
+  assert.deepEqual(reads, [], 'a late Bridge never loads storage');
+  assert.equal(local.getItem('save'), 'after', 'the session keeps localStorage');
+
+  // Attached before signalReady and with a paused level: game_ready waits for signalReady, the level is replayed paused.
+  const early = playgamaFake();
+  const finishEarly = late(early);
+  const second = await playgamaBridge(t, early.bridge, { initTimeoutMs: 30 });
+  second.bridge.gameplayStart();
+  second.bridge.gameplayStop();
+  finishEarly();
+  await new Promise((resolve) => setImmediate(resolve));
+  second.bridge.signalReady();
+  assert.deepEqual(early.calls, ['initialize', 'message:level_started', 'message:level_paused', 'message:game_ready']);
+
+  // Neither a ready nor a level to replay; no hooks set.
+  const quiet = playgamaFake();
+  const finishQuiet = late(quiet);
+  const third = await playgamaBridge(t, quiet.bridge, { initTimeoutMs: 30 });
+  finishQuiet();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(third.bridge.provider, 'playgama');
+  assert.deepEqual(quiet.calls, ['initialize']);
+});
+
+test('Playgama stays standalone when a Bridge that timed out later fails to initialize', async (t) => {
+  let failInit!: () => void;
+  const fake = playgamaFake({ initialize: () => new Promise((_, reject) => { failInit = () => reject(new Error('no config')); }) });
+  const { bridge } = await playgamaBridge(t, fake.bridge, { initTimeoutMs: 30 });
+  const attached: string[] = [];
+  bridge.setHooks({ onAdPause: () => undefined, onLateSdkReady: (provider) => attached.push(provider) });
+  failInit();
+  await new Promise((resolve) => setImmediate(resolve));
+  assert.equal(bridge.provider, 'standalone');
+  assert.deepEqual(attached, []);
+  assert.deepEqual(fake.sent, []);
 });
 
 test('Playgama keeps localStorage when Bridge storage is absent or does not load', async (t) => {

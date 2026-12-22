@@ -408,24 +408,25 @@ export class PortalBridge {
     /**
      * Initializes Playgama Bridge before the game boots, then loads `storageKeys` in one call. Bridge storage replaces
      * localStorage only after that load succeeded, so a failed load never overwrites the player's cloud save.
+     * A Bridge slower than `timeoutMs` boots the game standalone and attaches when `initialize()` resolves: ads, pause,
+     * audio and lifecycle messages then reach it, but the session keeps localStorage (no storage swap mid-session).
      */
     async attachPlaygama(pg, timeoutMs) {
         const started = Date.now();
-        const ready = await withTimeout(Promise.resolve(pg.initialize()).then(() => true), false, timeoutMs);
+        const clock = performance.now();
+        const initialized = Promise.resolve(pg.initialize()).then(() => true, () => false);
+        const ready = await withTimeout(initialized, 'late', timeoutMs);
         if (!ready)
-            throw new Error('Playgama Bridge initialization failed or timed out');
-        this.pgSdk = pg;
-        this.provider = 'playgama';
-        this.sdkReady = true;
-        const platform = pg.platform;
-        platform?.on?.('pause_state_changed', (paused) => this.setHostPaused(paused === true));
-        platform?.on?.('audio_state_changed', (enabled) => this.setHostAudio(enabled !== false));
-        pg.advertisement?.on?.('interstitial_state_changed', (state) => this.pgAdListener?.('interstitial', String(state)));
-        pg.advertisement?.on?.('rewarded_state_changed', (state) => this.pgAdListener?.('rewarded', String(state)));
-        if (platform?.isPaused === true)
-            this.setHostPaused(true);
-        if (platform?.isAudioEnabled === false)
-            this.setHostAudio(false);
+            throw new Error('Playgama Bridge initialization failed');
+        if (ready === 'late') {
+            this.analytics?.trackError('runtime', `Playgama Bridge not ready after ${timeoutMs}ms; started standalone`, 'portal');
+            void initialized.then((ok) => {
+                if (ok)
+                    this.attachLatePlaygama(pg, clock);
+            });
+            return null;
+        }
+        this.bindPlaygama(pg, clock, false);
         if (this.storageKeys.length > 0 && pg.storage?.get) {
             const keys = [...this.storageKeys];
             const remaining = Math.max(0, timeoutMs - (Date.now() - started));
@@ -444,7 +445,41 @@ export class PortalBridge {
                 this.analytics?.trackError('runtime', 'Playgama storage did not load; saving to localStorage', 'portal');
             }
         }
-        return detectLangFromCode(platform?.language);
+        return detectLangFromCode(pg.platform?.language);
+    }
+    /** Catches a late Bridge up on what the game already reported: `game_ready` and an open level. */
+    attachLatePlaygama(pg, clock) {
+        this.bindPlaygama(pg, clock, true);
+        if (this.readySent)
+            this.playgamaMessage('game_ready', false);
+        if (this.pgLevelOpen) {
+            this.playgamaMessage('level_started');
+            if (!this.gameplayActive)
+                this.playgamaMessage('level_paused');
+        }
+        this.hooks?.onLateSdkReady?.(this.provider);
+    }
+    bindPlaygama(pg, clock, late) {
+        this.pgSdk = pg;
+        this.provider = 'playgama';
+        this.sdkReady = true;
+        const platform = pg.platform;
+        platform?.on?.('pause_state_changed', (paused) => this.setHostPaused(paused === true));
+        platform?.on?.('audio_state_changed', (enabled) => this.setHostAudio(enabled !== false));
+        pg.advertisement?.on?.('interstitial_state_changed', (state) => this.pgAdListener?.('interstitial', String(state)));
+        pg.advertisement?.on?.('rewarded_state_changed', (state) => this.pgAdListener?.('rewarded', String(state)));
+        if (platform?.isPaused === true)
+            this.setHostPaused(true);
+        if (platform?.isAudioEnabled === false)
+            this.setHostAudio(false);
+        // How often Bridge init passes the ceiling (web-game-kit#13); telemetry never blocks the game.
+        try {
+            const ms = Math.round(performance.now() - clock);
+            void Promise.resolve(pg.analytics?.send?.('bridge_init', { ms, late })).catch(() => undefined);
+        }
+        catch {
+            // ignore
+        }
     }
     setHostPaused(active) {
         this.hostPaused = active;
@@ -705,7 +740,7 @@ export class PortalBridge {
             this.cgSdk?.game?.loadingStop?.();
             this.yaSdk?.features?.LoadingAPI?.ready?.();
             this.pokiSdk?.gameLoadingFinished?.();
-            void Promise.resolve(this.pgSdk?.platform?.sendMessage?.('game_ready')).catch(() => undefined);
+            this.playgamaMessage('game_ready', false);
             // GamePix serves ads only after its loaded() handshake settles, so ad requests wait for it.
             if (this.gpSdk?.lifecycle?.loaded)
                 this.gpLoaded = Promise.resolve(this.gpSdk.lifecycle.loaded()).catch(() => undefined);
@@ -771,11 +806,12 @@ export class PortalBridge {
         }
     }
     /** Bridge answers off-portal or unsupported messages with a rejected promise; they never reach the game. */
-    playgamaMessage(message) {
+    playgamaMessage(message, withLevel = true) {
         if (!this.pgSdk?.platform?.sendMessage)
             return;
         try {
-            void Promise.resolve(this.pgSdk.platform.sendMessage(message, { ...this.pgLevel })).catch(() => undefined);
+            const options = withLevel ? { ...this.pgLevel } : undefined;
+            void Promise.resolve(this.pgSdk.platform.sendMessage(message, options)).catch(() => undefined);
         }
         catch {
             // ignore

@@ -120,7 +120,7 @@ Add `"gamedistribution"` and/or `"gamemonetize"` to `portals` with each network'
 
 Add `"playgama"` to `portals` and put Playgama's `playgama-bridge-config.json` next to `index.html` in that build's folder; packing fails without it. The packer inserts the synchronous Bridge tag (`https://bridge.playgama.com/v2/stable/playgama-bridge.js`, LGPL-3.0, so load it from Playgama's CDN rather than bundling it) as the first script of `<head>`. Playgama bans every other external request, so the build gets no analytics config, no feedback sending and the fail-closed URL audit with only the Bridge URL allowed: pack it from a sanitized folder such as `dist-y8` via `portalDistDirs`.
 
-- **Boot**: `init()` awaits `bridge.initialize()` within `initTimeoutMs` (else standalone) and returns the platform language. `setLoadingProgress()` reports to `setGameLoadingProgress`, and `signalReady()` sends the required `game_ready` message: call it once the game is playable.
+- **Boot**: `init()` awaits `bridge.initialize()` within `initTimeoutMs` and returns the platform language. A slower Bridge boots the game standalone (`init()` returns `null`) and attaches when `initialize()` resolves: ads, pause, audio and level messages reach it from then on, `game_ready` and an open level are replayed, and `onLateSdkReady('playgama')` fires once; that session keeps localStorage. Either way the kit sends `bridge.analytics.send('bridge_init', { ms, late })` once, so Playgama telemetry shows how often init passes the ceiling (#13). `setLoadingProgress()` reports to `setGameLoadingProgress`, and `signalReady()` sends the required `game_ready` message: call it once the game is playable.
 - **Saves**: Playgama accepts saves only through Bridge storage. Pass every `safeStorage` key the game reads as `storageKeys`; `init()` loads them in one `storage.get`, after which `safeStorage` reads memory and writes or deletes through Bridge, never localStorage. If that load fails, saves stay in localStorage and the failure goes to `trackError`.
 - **Pause and audio**: `onAdPause` also follows the platform's `pause_state_changed`. The new optional `onHostAudio(enabled)` hook (and `hostAudioEnabled`) follows `audio_state_changed`: mute while `false`, on top of the player's own setting.
 - **Ads**: Bridge paces ads itself and answers a too-early or unsupported request with `failed` at once, so `requestMidgameAd()` simply returns false. `requestRewardedAd()` rewards only on Bridge's `rewarded` state; `closed` after `opened` is `cancelled`, `failed` is `unavailable`. Hide rewarded buttons when `supportsRewardedAds()` is false.
@@ -184,6 +184,10 @@ if (sender.enabled) {
 - **Privacy text**: say that a typed message is sent only when the player presses Send, and name Umami.
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
+
+## Upgrade from v1.10.0
+
+Install the v1.10.1 tag. On Playgama a Bridge slower than `initTimeoutMs` now attaches late instead of leaving the session without ads or `game_ready` (#13). Re-check `hasLiveAds()` and `supportsRewardedAds()` in `onLateSdkReady` to show ad buttons hidden at boot.
 
 ## Upgrade from v1.9.1
 
