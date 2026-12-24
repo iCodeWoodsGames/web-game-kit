@@ -213,6 +213,22 @@ interface PlaygamaBridgeSDK {
     analytics?: {
         send?: (event: string, data?: Record<string, unknown>) => unknown;
     };
+    payments?: PlaygamaPayments;
+}
+/**
+ * Playgama Bridge payments (https://wiki.playgama.com/playgama/bridge-sdk/api/payments.md). Product ids come from the
+ * config's `payments` list; prices live in each platform's console. Unsupported on y8, gamesnacks, youtube, lagged, poki.
+ */
+interface PlaygamaPayments {
+    isSupported?: boolean;
+    purchase?: (id: string) => Promise<unknown>;
+    getPurchases?: () => Promise<Array<{
+        id?: string;
+    }>>;
+    getCatalog?: () => Promise<Array<{
+        id?: string;
+        price?: string;
+    }>>;
 }
 /**
  * The level a Playgama lifecycle message refers to (Bridge's optional `world` and `level`), e.g. a city and a day.
@@ -280,6 +296,11 @@ export interface PortalHooks<TIap extends string = string> {
      * own setting; called at once from `setHooks` when audio is already off.
      */
     onHostAudio?: (enabled: boolean) => void;
+    /**
+     * The player owns remove-ads (restored at boot, by a late Bridge or just bought): hide the buy button and any banners.
+     * Called once per page; called at once from `setHooks` when already owned.
+     */
+    onAdsRemoved?: () => void;
 }
 export interface PortalBridgeOptions<TIap extends string = string> {
     /**
@@ -323,6 +344,11 @@ export interface PortalBridgeOptions<TIap extends string = string> {
      * boots; from then on `safeStorage` reads memory and writes only to Bridge storage.
      */
     storageKeys?: readonly string[];
+    /**
+     * Playgama: id of the permanent "remove ads" product in the `payments` list of `playgama-bridge-config.json`
+     * (default: `'remove_ads'`). Its price is set in each platform's console.
+     */
+    removeAdsProductId?: string;
 }
 export declare class PortalBridge<TIap extends string = string> {
     provider: PortalProvider;
@@ -355,6 +381,9 @@ export declare class PortalBridge<TIap extends string = string> {
     private pgLevelOpen;
     private pgLevel;
     private pgAdListener;
+    private pgRestore;
+    private adsOwned;
+    private purchaseInFlight;
     private hostPaused;
     /** False while Playgama has turned the game's audio off. */
     hostAudioEnabled: boolean;
@@ -376,6 +405,7 @@ export declare class PortalBridge<TIap extends string = string> {
     private readonly y8Config?;
     private readonly y8Accounts;
     private readonly storageKeys;
+    private readonly removeAdsProductId;
     constructor(opts?: PortalBridgeOptions<TIap>);
     /** Replacing the hooks while the game is paused (a GameMonetize splash at boot, an ad) reports the pause again. */
     setHooks(hooks: PortalHooks<TIap>): void;
@@ -396,6 +426,32 @@ export declare class PortalBridge<TIap extends string = string> {
     supportsRewardedAds(): boolean;
     /** Native IAP is strictly limited to Playhop / explicit dev preview. */
     supportsIap(): boolean;
+    /** Bridge payments on a host that supports them (`payments.isSupported`), else null. */
+    private pgPayments;
+    /**
+     * True where the player can buy remove-ads: a live Playgama Bridge whose host supports payments. Show the buy button
+     * only while this is true and `adsRemoved()` is false; elsewhere there is no button.
+     */
+    supportsRemoveAds(): boolean;
+    /** True once the player owns remove-ads on this platform: `requestMidgameAd()` then never shows an ad; rewarded ads stay. */
+    adsRemoved(): boolean;
+    private grantRemoveAds;
+    /**
+     * Reads ownership from Bridge `getPurchases()`; `init()` and a late Bridge already call it on every launch. Never
+     * revokes within the page; a failed read leaves the state as it was. Resolves `adsRemoved()`.
+     */
+    restoreRemoveAds(): Promise<boolean>;
+    /**
+     * Starts the remove-ads purchase; call it only from the player's tap on the buy button. Resolves `adsRemoved()`: true
+     * once bought (and `onAdsRemoved` fired). A cancel or failure changes nothing, except that a product the player already
+     * owns (bought in another session) is restored. A second tap while the purchase is open is ignored.
+     */
+    buyRemoveAds(): Promise<boolean>;
+    /**
+     * The platform's localized remove-ads price from Bridge `getCatalog()` (e.g. `'$1.99'`), or null where payments are
+     * unsupported, the catalog lacks the product or does not answer within `initTimeoutMs`.
+     */
+    removeAdsPrice(): Promise<string | null>;
     /**
      * Game Jolt, itch and GameMonetize allow outbound links; Y8, GamePix, GameDistribution and other ad portals do not.
      * Playgama decides per host (`isExternalLinksAllowed`).

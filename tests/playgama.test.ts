@@ -10,7 +10,7 @@ import { MemoryStorage, stubGlobals } from './helpers.ts';
 type Listener = (value: unknown) => void;
 
 /** A Playgama Bridge fake; each ad call replays the next scripted state list synchronously, like a too-early ad. */
-function playgamaFake(overrides: { platform?: object; advertisement?: object; storage?: object; initialize?: () => Promise<unknown> } = {}) {
+function playgamaFake(overrides: { platform?: object; advertisement?: object; storage?: object; payments?: object; initialize?: () => Promise<unknown> } = {}) {
   const listeners = new Map<string, Listener>();
   const calls: string[] = [];
   const sent: string[] = [];
@@ -40,6 +40,7 @@ function playgamaFake(overrides: { platform?: object; advertisement?: object; st
       ...overrides.advertisement,
     },
     storage: overrides.storage,
+    payments: overrides.payments,
     analytics: { send: (event: string, data: object) => sent.push(`${event}:${JSON.stringify(data)}`) } as { send?: unknown },
     ...(overrides.initialize ? { initialize: overrides.initialize } : {}),
   };
@@ -332,4 +333,153 @@ test('Playgama storage replaces localStorage once loaded: reads memory, writes a
   stubGlobals(t, { window: {}, localStorage: other });
   safeStorage.set('save', 'other page');
   assert.equal(other.getItem('save'), 'other page');
+});
+
+/** Bridge payments fake; `purchase` waits for `settle(ok)` so tests control when the store dialog closes. */
+function paymentsFake(owned: Array<{ id?: string } | null> = [], catalog: unknown = [{ id: 'remove_ads', price: '$1.99' }]) {
+  const calls: string[] = [];
+  let settle: (ok: boolean) => void = () => undefined;
+  const payments = {
+    isSupported: true,
+    purchase: (id: string) => {
+      calls.push(`purchase:${id}`);
+      return new Promise((resolve, reject) => {
+        settle = (ok) => (ok ? resolve({ id }) : reject(new Error('cancelled')));
+      });
+    },
+    getPurchases: async () => {
+      calls.push('getPurchases');
+      return owned;
+    },
+    getCatalog: async () => catalog,
+  };
+  return { payments, calls, owned, settle: (ok: boolean) => settle(ok) };
+}
+
+const tick = () => new Promise((resolve) => setImmediate(resolve));
+
+test('Remove-ads owned at launch: restored before boot, interstitials become no-ops, rewarded ads stay', async (t) => {
+  const pay = paymentsFake([null, { id: 'coins' }, { id: 'remove_ads' }]);
+  const fake = playgamaFake({ payments: pay.payments });
+  const { bridge, events } = await playgamaBridge(t, fake.bridge);
+  assert.equal(bridge.adsRemoved(), true);
+  assert.equal(bridge.supportsRemoveAds(), true);
+  const removed: string[] = [];
+  bridge.setHooks({ onAdPause: () => undefined, onAdsRemoved: () => removed.push('removed') });
+  assert.deepEqual(removed, ['removed'], 'already owned is reported at once');
+  assert.equal(await bridge.restoreRemoveAds(), true);
+  assert.deepEqual(removed, ['removed'], 'a repeated restore does not report again');
+
+  fake.adScripts.push(['loading', 'opened', 'closed']);
+  assert.equal(await bridge.requestMidgameAd(), false);
+  assert.equal(fake.adScripts.length, 1, 'no interstitial was requested');
+  assert.deepEqual(await bridge.requestRewardedAd('coins'), { rewarded: false, reason: 'cancelled' });
+  assert.equal(await bridge.buyRemoveAds(), true);
+  assert.deepEqual(pay.calls, ['getPurchases', 'getPurchases'], 'an owner is never sent to the store');
+  assert.deepEqual(events, ['midgame:skipped', 'coins:start', 'coins:skip']);
+});
+
+test('Remove-ads purchase: one store dialog per tap, ownership on success, cancel leaves the game as it was', async (t) => {
+  const pay = paymentsFake();
+  const fake = playgamaFake({ payments: pay.payments });
+  const { bridge } = await playgamaBridge(t, fake.bridge, { removeAdsProductId: 'remove_ads' });
+  const removed: string[] = [];
+  bridge.setHooks({ onAdPause: () => undefined, onAdsRemoved: () => removed.push('removed') });
+  assert.equal(bridge.adsRemoved(), false);
+  assert.equal(await bridge.removeAdsPrice(), '$1.99');
+
+  // Cancel: Bridge is asked once more in case the player already owns it; nothing changes.
+  const cancelled = bridge.buyRemoveAds();
+  pay.settle(false);
+  assert.equal(await cancelled, false);
+  assert.deepEqual(removed, []);
+  fake.adScripts.push(['loading', 'opened', 'closed']);
+  assert.equal(await bridge.requestMidgameAd(), true);
+
+  const first = bridge.buyRemoveAds();
+  assert.equal(await bridge.buyRemoveAds(), false, 'a second tap while the dialog is open is ignored');
+  pay.settle(true);
+  assert.equal(await first, true);
+  assert.deepEqual(removed, ['removed']);
+  assert.deepEqual(pay.calls, ['getPurchases', 'purchase:remove_ads', 'getPurchases', 'purchase:remove_ads']);
+  assert.equal(await bridge.requestMidgameAd(), false);
+  assert.equal(await bridge.restoreRemoveAds(), true);
+
+  // A purchase that fails because another session already bought it is restored.
+  const other = paymentsFake();
+  const second = await playgamaBridge(t, playgamaFake({ payments: other.payments }).bridge);
+  const buying = second.bridge.buyRemoveAds();
+  other.owned.push({ id: 'remove_ads' });
+  other.settle(false);
+  assert.equal(await buying, true);
+});
+
+test('Remove-ads is hidden where Bridge payments are unsupported or missing, and off Playgama', async (t) => {
+  for (const payments of [{ ...paymentsFake().payments, isSupported: false }, undefined, { isSupported: true }]) {
+    const { bridge } = await playgamaBridge(t, playgamaFake({ payments }).bridge);
+    assert.equal(bridge.supportsRemoveAds(), false);
+    assert.equal(await bridge.buyRemoveAds(), false);
+    assert.equal(await bridge.restoreRemoveAds(), false);
+    assert.equal(await bridge.removeAdsPrice(), null);
+  }
+  stubGlobals(t, { window: { __PORTAL_TARGET__: 'itch' }, localStorage: new MemoryStorage() });
+  const itch = new PortalBridge();
+  await itch.init();
+  assert.equal(itch.supportsRemoveAds(), false);
+  assert.equal(await itch.buyRemoveAds(), false);
+});
+
+test('Remove-ads price: null without the product, a price, or an answer within initTimeoutMs', async (t) => {
+  const catalogs: unknown[] = [
+    [null, { id: 'coins', price: '$0.99' }], [{ id: 'remove_ads', price: '' }], [{ id: 'remove_ads' }], 'nope',
+  ];
+  for (const catalog of catalogs) {
+    const { bridge } = await playgamaBridge(t, playgamaFake({ payments: paymentsFake([], catalog).payments }).bridge);
+    assert.equal(await bridge.removeAdsPrice(), null);
+  }
+  for (const getCatalog of [() => Promise.reject(new Error('offline')), () => new Promise(() => {}), () => { throw new Error('sync'); }]) {
+    const payments = { ...paymentsFake().payments, getCatalog };
+    const { bridge } = await playgamaBridge(t, playgamaFake({ payments }).bridge, { initTimeoutMs: 30 });
+    assert.equal(await bridge.removeAdsPrice(), null);
+  }
+  const custom = paymentsFake([], [{ id: 'no_ads', price: '1,99 €' }]);
+  const { bridge } = await playgamaBridge(t, playgamaFake({ payments: custom.payments }).bridge, { removeAdsProductId: 'no_ads' });
+  assert.equal(await bridge.removeAdsPrice(), '1,99 €');
+});
+
+test('Remove-ads restore: failures are reported, slow answers and late Bridges still grant ownership', async (t) => {
+  const failing = { ...paymentsFake().payments, getPurchases: () => Promise.reject(new Error('offline')) };
+  const failed = await playgamaBridge(t, playgamaFake({ payments: failing }).bridge);
+  assert.equal(failed.bridge.adsRemoved(), false);
+  assert.deepEqual(failed.events, ['error:Playgama getPurchases failed: Error: offline']);
+  const odd = { ...paymentsFake().payments, getPurchases: async () => 'nope' };
+  assert.equal((await playgamaBridge(t, playgamaFake({ payments: odd }).bridge)).bridge.adsRemoved(), false);
+
+  // getPurchases slower than the init ceiling: the game boots, ownership arrives through the hook.
+  let answer!: () => void;
+  const slow = { ...paymentsFake().payments, getPurchases: () => new Promise((resolve) => { answer = () => resolve([{ id: 'remove_ads' }]); }) };
+  const { bridge } = await playgamaBridge(t, playgamaFake({ payments: slow }).bridge, { initTimeoutMs: 30 });
+  const removed: string[] = [];
+  bridge.setHooks({ onAdPause: () => undefined, onAdsRemoved: () => removed.push('removed') });
+  assert.equal(bridge.adsRemoved(), false);
+  answer();
+  await tick();
+  assert.deepEqual(removed, ['removed']);
+
+  // A failed purchase whose restore never answers still frees the buy button after initTimeoutMs.
+  const hanging = { ...paymentsFake().payments, purchase: () => Promise.reject(new Error('cancelled')), getPurchases: () => new Promise(() => {}) };
+  const stuck = await playgamaBridge(t, playgamaFake({ payments: hanging }).bridge, { initTimeoutMs: 30 });
+  assert.equal(await stuck.bridge.buyRemoveAds(), false);
+
+  // A Bridge that attaches late restores too.
+  let finishInit!: () => void;
+  const lateFake = playgamaFake({
+    payments: paymentsFake([{ id: 'remove_ads' }]).payments,
+    initialize: () => new Promise((resolve) => { finishInit = () => resolve(undefined); }),
+  });
+  const late = await playgamaBridge(t, lateFake.bridge, { initTimeoutMs: 30 });
+  assert.equal(late.bridge.supportsRemoveAds(), false);
+  finishInit();
+  await tick();
+  assert.equal(late.bridge.adsRemoved(), true);
 });

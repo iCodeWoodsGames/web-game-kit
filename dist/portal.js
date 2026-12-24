@@ -207,6 +207,9 @@ export class PortalBridge {
     pgLevelOpen = false;
     pgLevel = {};
     pgAdListener = null;
+    pgRestore = Promise.resolve(false);
+    adsOwned = false;
+    purchaseInFlight = false;
     hostPaused = false;
     /** False while Playgama has turned the game's audio off. */
     hostAudioEnabled = true;
@@ -228,6 +231,7 @@ export class PortalBridge {
     y8Config;
     y8Accounts;
     storageKeys;
+    removeAdsProductId;
     constructor(opts = {}) {
         this.midgameCooldownMs = Math.max(180_000, opts.midgameCooldownMs ?? 185_000);
         this.cloudSaveKey = opts.cloudSaveKey ?? 'game_save';
@@ -242,6 +246,7 @@ export class PortalBridge {
         this.y8Config = opts.y8;
         this.y8Accounts = opts.y8Accounts ?? false;
         this.storageKeys = opts.storageKeys ?? [];
+        this.removeAdsProductId = opts.removeAdsProductId ?? 'remove_ads';
     }
     /** Replacing the hooks while the game is paused (a GameMonetize splash at boot, an ad) reports the pause again. */
     setHooks(hooks) {
@@ -250,6 +255,8 @@ export class PortalBridge {
             hooks.onAdPause(true);
         if (!this.hostAudioEnabled)
             hooks.onHostAudio?.(false);
+        if (this.adsOwned)
+            hooks.onAdsRemoved?.();
     }
     /** Defaults unannotated production builds to `defaultTarget` (`'itch'`). */
     getTarget() {
@@ -291,6 +298,81 @@ export class PortalBridge {
     /** Native IAP is strictly limited to Playhop / explicit dev preview. */
     supportsIap() {
         return this.provider === 'playhop' || this.getTarget() === 'playhop' || this.getTarget() === 'dev';
+    }
+    /** Bridge payments on a host that supports them (`payments.isSupported`), else null. */
+    pgPayments() {
+        const payments = this.provider === 'playgama' ? this.pgSdk?.payments : undefined;
+        return payments?.isSupported === true ? payments : null;
+    }
+    /**
+     * True where the player can buy remove-ads: a live Playgama Bridge whose host supports payments. Show the buy button
+     * only while this is true and `adsRemoved()` is false; elsewhere there is no button.
+     */
+    supportsRemoveAds() {
+        return Boolean(this.pgPayments()?.purchase);
+    }
+    /** True once the player owns remove-ads on this platform: `requestMidgameAd()` then never shows an ad; rewarded ads stay. */
+    adsRemoved() {
+        return this.adsOwned;
+    }
+    grantRemoveAds() {
+        if (this.adsOwned)
+            return;
+        this.adsOwned = true;
+        this.hooks?.onAdsRemoved?.();
+    }
+    /**
+     * Reads ownership from Bridge `getPurchases()`; `init()` and a late Bridge already call it on every launch. Never
+     * revokes within the page; a failed read leaves the state as it was. Resolves `adsRemoved()`.
+     */
+    async restoreRemoveAds() {
+        const payments = this.pgPayments();
+        if (!payments?.getPurchases)
+            return this.adsOwned;
+        try {
+            const purchases = await payments.getPurchases();
+            if (Array.isArray(purchases) && purchases.some((p) => p?.id === this.removeAdsProductId))
+                this.grantRemoveAds();
+        }
+        catch (error) {
+            this.analytics?.trackError('runtime', `Playgama getPurchases failed: ${String(error)}`, 'portal');
+        }
+        return this.adsOwned;
+    }
+    /**
+     * Starts the remove-ads purchase; call it only from the player's tap on the buy button. Resolves `adsRemoved()`: true
+     * once bought (and `onAdsRemoved` fired). A cancel or failure changes nothing, except that a product the player already
+     * owns (bought in another session) is restored. A second tap while the purchase is open is ignored.
+     */
+    async buyRemoveAds() {
+        const payments = this.pgPayments();
+        if (this.adsOwned || this.purchaseInFlight || !payments?.purchase)
+            return this.adsOwned;
+        this.purchaseInFlight = true;
+        try {
+            // No timeout: the player may take minutes in the store's dialog, and a timed-out purchase could still charge.
+            await payments.purchase(this.removeAdsProductId);
+            this.grantRemoveAds();
+        }
+        catch {
+            await withTimeout(this.restoreRemoveAds(), false, this.initTimeoutMs);
+        }
+        finally {
+            this.purchaseInFlight = false;
+        }
+        return this.adsOwned;
+    }
+    /**
+     * The platform's localized remove-ads price from Bridge `getCatalog()` (e.g. `'$1.99'`), or null where payments are
+     * unsupported, the catalog lacks the product or does not answer within `initTimeoutMs`.
+     */
+    async removeAdsPrice() {
+        const payments = this.pgPayments();
+        if (!payments?.getCatalog)
+            return null;
+        const catalog = await withTimeout(Promise.resolve().then(() => payments.getCatalog()), [], this.initTimeoutMs);
+        const item = Array.isArray(catalog) ? catalog.find((entry) => entry?.id === this.removeAdsProductId) : undefined;
+        return typeof item?.price === 'string' && item.price ? item.price : null;
     }
     /**
      * Game Jolt, itch and GameMonetize allow outbound links; Y8, GamePix, GameDistribution and other ad portals do not.
@@ -458,6 +540,8 @@ export class PortalBridge {
                 this.analytics?.trackError('runtime', 'Playgama storage did not load; saving to localStorage', 'portal');
             }
         }
+        // Owned remove-ads is known before the first screen when Bridge answers in time; later answers still apply.
+        await withTimeout(this.pgRestore, false, Math.max(0, timeoutMs - (Date.now() - started)));
         return detectLangFromCode(pg.platform?.language);
     }
     /** Catches a late Bridge up on what the game already reported: `game_ready` and an open level. */
@@ -485,6 +569,7 @@ export class PortalBridge {
             this.setHostPaused(true);
         if (platform?.isAudioEnabled === false)
             this.setHostAudio(false);
+        this.pgRestore = this.restoreRemoveAds();
         // How often Bridge init passes the ceiling (web-game-kit#13); telemetry never blocks the game.
         try {
             const ms = Math.round(performance.now() - clock);
@@ -940,7 +1025,7 @@ export class PortalBridge {
     }
     /** Asks the portal for an interstitial at a natural break. Resolves true only when the portal reports that an ad played. */
     async requestMidgameAd(opts) {
-        if (opts?.noAds || this.adInProgress || this.provider === 'standalone' || !this.sdkReady) {
+        if (opts?.noAds || this.adsOwned || this.adInProgress || this.provider === 'standalone' || !this.sdkReady) {
             this.analytics?.trackMidgame(false);
             return false;
         }
