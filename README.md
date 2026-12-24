@@ -90,7 +90,7 @@ Optional `portal.config.json` in the game root:
 
 The default list is `crazygames`, `itch`, `y8`, `gamejolt`. An explicit existing list is never rewritten: update it when upgrading. Y8 requires a real `y8.appId`; packing fails with instructions if it is missing. Remove `gameId` entirely for an ad-free Y8 build. The kit sets `autoLogin: false` (unless `y8Accounts`, below), installs the `y8sdk.ready` listener before `emitReadyEvent()`, and keeps the game playable when SDK loading or initialization fails. Y8 disallows outbound links even without ads. Game Jolt needs no ad SDK and never exposes native IAP.
 
-SDK scripts are async (GamePix's excepted, below), and target/config injection precedes the game's scripts. Always `await portal.init()` before `signalReady()` and gameplay. On Y8, `init()` waits at most `sdkLoadTimeoutMs` (default 5 s, never above `initTimeoutMs`) for `y8sdk.ready` and the SDK's own `init()`; after that it resolves standalone so the first screen is never held by a slow SDK. The bridge keeps listening and attaches when Y8 becomes ready, then calls `onLateSdkReady('y8')` once: re-check `portal.hasLiveAds()` there to show ad buttons hidden at boot. A game with its own CSP must permit `https://cdn.y8.com` in `script-src` and Y8's documented connection hosts (`account.y8.com`, `playtomic.y8.com`, `t.y8.com`, `www.y8.com`); this packer does not weaken an existing CSP.
+SDK scripts are async (GamePix's excepted, below), and target/config injection precedes the game's scripts. Always `await portal.init()` before `signalReady()` and gameplay. In a frame, `signalReady()` also calls `window.focus()` once, so a desktop player's first keys reach the game on portals that keep focus on their own page (Playgama, #14); games need no focus code of their own. On Y8, `init()` waits at most `sdkLoadTimeoutMs` (default 5 s, never above `initTimeoutMs`) for `y8sdk.ready` and the SDK's own `init()`; after that it resolves standalone so the first screen is never held by a slow SDK. The bridge keeps listening and attaches when Y8 becomes ready, then calls `onLateSdkReady('y8')` once: re-check `portal.hasLiveAds()` there to show ad buttons hidden at boot. A game with its own CSP must permit `https://cdn.y8.com` in `script-src` and Y8's documented connection hosts (`account.y8.com`, `playtomic.y8.com`, `t.y8.com`, `www.y8.com`); this packer does not weaken an existing CSP.
 
 ### Y8 accounts: achievements and leaderboards (opt-in)
 
@@ -322,6 +322,7 @@ web-game-ios-smoke --url https://icodewoods.itch.io/fate-legion \
 npm test               # build dist/ and run the unit tests (they import the TypeScript sources in src/)
 npm run test:coverage  # line / branch / function coverage of src/ and bin/
 npm run check          # typecheck, build, then the coverage gate (CI runs it too)
+npm run e2e:focus      # a cross-origin frame gets keyboard focus from signalReady() (headless Chromium, CI)
 ```
 
 Unit-test coverage of `src/` and `bin/` is 100 % for lines, branches and functions, and `npm run check` fails when it drops. `scripts/unit-coverage.mjs` measures it with Node's own test runner (Node >= 22.15); the floor lives in `coverage.config.json` and `node scripts/unit-coverage.mjs --ratchet` only ever raises it. Tests stub the browser and portal SDK globals (`window`, storage, `fetch`, timers) and never touch the network.

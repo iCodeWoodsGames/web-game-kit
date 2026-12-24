@@ -435,6 +435,18 @@ async function waitForSdk(target: PortalTarget, timeoutMs: number): Promise<numb
   return remaining;
 }
 
+/**
+ * Portal pages (Playgama) keep keyboard focus on their own page, so a desktop player's first keys never reach the
+ * game frame (#14). A framed game takes focus once it is ready; a top-level page is left alone.
+ */
+function focusEmbeddedGame(): void {
+  try {
+    if (typeof window !== 'undefined' && window.top !== window.self) window.focus();
+  } catch {
+    // ignore
+  }
+}
+
 function withTimeout<T>(promise: Promise<T>, fallback: T, ms: number): Promise<T> {
   return new Promise<T>((resolve) => {
     let settled = false;
@@ -1037,6 +1049,7 @@ export class PortalBridge<TIap extends string = string> {
     } catch {
       // ignore
     }
+    focusEmbeddedGame();
   }
 
   setGameplayActive(active: boolean): void {

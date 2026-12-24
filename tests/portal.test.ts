@@ -522,6 +522,30 @@ test('signalReady tells the live SDK that loading finished, once, and survives S
   assert.doesNotThrow(() => broken.signalReady());
 });
 
+test('signalReady focuses a framed game once and leaves a top-level page alone (#14)', async (t) => {
+  let focused = 0;
+  const framed: Record<string, unknown> = { top: {}, focus: () => focused++ };
+  framed.self = framed;
+  const bridge = await bridgeOn(t, framed);
+  bridge.signalReady();
+  bridge.signalReady();
+  assert.equal(focused, 1);
+
+  const topLevel: Record<string, unknown> = { focus: () => focused++ };
+  topLevel.self = topLevel;
+  topLevel.top = topLevel;
+  (await bridgeOn(t, topLevel)).signalReady();
+  assert.equal(focused, 1);
+
+  const throwing: Record<string, unknown> = { top: {}, focus: () => { throw new Error('denied'); } };
+  throwing.self = throwing;
+  const denied = await bridgeOn(t, throwing);
+  assert.doesNotThrow(() => denied.signalReady());
+
+  stubGlobals(t, { window: undefined });
+  assert.doesNotThrow(() => new PortalBridge().signalReady());
+});
+
 test('gameplay start/stop reaches the live SDK only when the state changes', async (t) => {
   const log: string[] = [];
   const pages = [
