@@ -17,7 +17,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.10.2
+npm install github:iCodeWoodsGames/web-game-kit#v1.11.0
 ```
 
 ## Quickstart
@@ -193,6 +193,10 @@ if (sender.enabled) {
 - **Privacy text**: say that a typed message is sent only when the player presses Send, and name Umami.
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
+
+## Upgrade from v1.10.2
+
+Install the v1.11.0 tag. New opt-in API for a one-time "Remove ads" purchase through Playgama Bridge payments (#15): `supportsRemoveAds()`, `adsRemoved()`, `removeAdsPrice()`, `buyRemoveAds()` and the `onAdsRemoved` hook (see Playgama > Remove ads). A game that does nothing keeps its current behaviour. To sell it, add `"payments": [{ "id": "remove_ads" }]` to `playgama-bridge-config.json`, set the price in the platform console and show the button only while `supportsRemoveAds() && !adsRemoved()`.
 
 ## Upgrade from v1.10.1
 
