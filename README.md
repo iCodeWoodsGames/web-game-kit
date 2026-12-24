@@ -17,7 +17,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.10.1
+npm install github:iCodeWoodsGames/web-game-kit#v1.10.2
 ```
 
 ## Quickstart
@@ -184,6 +184,10 @@ if (sender.enabled) {
 - **Privacy text**: say that a typed message is sent only when the player presses Send, and name Umami.
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
+
+## Upgrade from v1.10.1
+
+Install the v1.10.2 tag. `signalReady()` now calls `window.focus()` once when the game runs in a frame, so the first arrow keys or WASD reach the game instead of the portal page (#14). A game that focuses its own frame after `game_ready` can drop that code.
 
 ## Upgrade from v1.10.0
 
