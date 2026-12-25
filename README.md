@@ -17,7 +17,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.11.0
+npm install github:iCodeWoodsGames/web-game-kit#v1.12.0
 ```
 
 ## Quickstart
@@ -193,6 +193,10 @@ if (sender.enabled) {
 - **Privacy text**: say that a typed message is sent only when the player presses Send, and name Umami.
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
+
+## Upgrade from v1.11.0
+
+Install the v1.12.0 tag. `auditPage` now fails DOM text drawn under `max(12 px, 1.25 %)` of the frame's short side as `text-small` (Y8's floor, #16), and the check is **on by default**. On upgrade, run the layout gate once with `--update-baseline` to record existing small text so the baseline only shrinks, or pass `minTextPx: 0, minTextRatio: 0` to keep it off for now. A game with its own DOM font-size check (sanguo-conquest-rush `readSmallText`) can drop it.
 
 ## Upgrade from v1.10.2
 
