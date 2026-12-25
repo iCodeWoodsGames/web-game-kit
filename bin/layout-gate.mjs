@@ -37,11 +37,17 @@ export function contextOptions(size) {
   };
 }
 
-/** The generic DOM checks on the page as it is now: [{ check, selector, detail }]. */
+/**
+ * The generic DOM checks on the page as it is now: [{ check, selector, detail }]. `text-small` fails text drawn
+ * under max(`minTextPx`, `minTextRatio` × the viewport's short side): 12 px is Y8's floor (Studio HQ D-040), 1.25 %
+ * keeps large fullscreen frames readable. Set both to 0 to switch it off.
+ */
 export function auditPage(page, opts = {}) {
   return page.evaluate(collectLayoutViolations, {
     touch: opts.touch ?? false,
     minTarget: opts.minTarget ?? 44,
+    minTextPx: opts.minTextPx ?? 12,
+    minTextRatio: opts.minTextRatio ?? 0.0125,
     interactiveSel: opts.interactiveSel ?? INTERACTIVE,
     toastSel: opts.toastSel ?? null,
     modalSel: opts.modalSel ?? null,

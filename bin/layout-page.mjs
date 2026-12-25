@@ -11,12 +11,13 @@
 //   overlap        two tappable interactive elements overlapping each other
 //   covered        an interactive element or toast hidden under another element at its centre
 //   tap-small      a touch target smaller than minTarget px (hit-slop ::after counted)
+//   text-small     text drawn under max(minTextPx, minTextRatio x the viewport's short side) px (CSS zoom counted)
 // installCanvasLabelProbe + collectCanvasLabels add one canvas check:
 //   label-squeezed a canvas label drawn with a maxWidth it does not fit, so the browser squeezes it
 
 /** Runs in the page. Must stay self-contained (it is serialised by Playwright). */
 export function collectLayoutViolations(opts) {
-  const { touch, minTarget, interactiveSel, toastSel, modalSel, ignoreSel, describeAttrs } = opts;
+  const { touch, minTarget, minTextPx = 0, minTextRatio = 0, interactiveSel, toastSel, modalSel, ignoreSel, describeAttrs } = opts;
   const out = [];
   // Jump finite entrance animations (slide-ins, pops) to their end state so boxes are measured where they settle.
   for (const anim of document.getAnimations()) {
@@ -26,6 +27,7 @@ export function collectLayoutViolations(opts) {
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const tol = 1;
+  const minText = Math.max(minTextPx, minTextRatio * Math.min(vw, vh));
 
   const visible = (el) =>
     el.checkVisibility ? el.checkVisibility({ opacityProperty: true, visibilityProperty: true }) : el.getClientRects().length > 0;
@@ -79,7 +81,7 @@ export function collectLayoutViolations(opts) {
   const modal = modalSel ? document.querySelector(modalSel) : null;
   const inActiveLayer = (el) => !modal || modal.contains(el);
 
-  // 1. Text: clipped by an ancestor, overflowing its frame, or off screen.
+  // 1. Text: too small, clipped by an ancestor, overflowing its frame, or off screen.
   const textOwners = new Set();
   const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
   for (let n = walker.nextNode(); n; n = walker.nextNode()) {
@@ -93,6 +95,14 @@ export function collectLayoutViolations(opts) {
     if (tr.width < 1 || tr.height < 1) continue;
     if (textOwners.has(owner)) continue;
     textOwners.add(owner);
+    const ob = owner.getBoundingClientRect();
+    // A 1x1 visually hidden (sr-only) box is read by screen readers, never drawn at its size.
+    if (minText > 0 && ob.width > 1 && ob.height > 1) {
+      const px = (parseFloat(getComputedStyle(owner).fontSize) || 0) * (owner.currentCSSZoom ?? 1);
+      if (px < minText - 0.01) {
+        out.push({ check: 'text-small', selector: describe(owner), detail: `"${snippet(owner)}" drawn at ${px.toFixed(2)} px < ${minText.toFixed(2)} px` });
+      }
+    }
     let xDone = false;
     let yDone = false;
     let reported = false;

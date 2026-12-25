@@ -45,6 +45,11 @@ try {
   expect('overlap', /data-action="a".*data-action="b"/);
   expect('covered', /data-action="under"/);
   expect('tap-small', /data-action="tiny"/);
+  expect('text-small', /data-id="small"/);
+  expect('text-small', /data-id="zoomed"/);
+  assert.match(found.find((v) => v.check === 'text-small' && /data-id="zoomed"/.test(v.selector)).detail, /8\.00 px/, 'zoom 0.5 on 16 px text counts once');
+  assert.ok(!found.some((v) => v.check === 'text-small' && !/data-id="(small|zoomed)"/.test(v.selector)), '16 px text and the 1x1 sr-only box pass the text floor');
+  assert.ok(!(await auditPage(page, { minTextPx: 0, minTextRatio: 0 })).some((v) => v.check === 'text-small'), 'a zero floor switches text-small off');
   assert.ok(found.some((v) => v.check === 'covered' && /^toast "Toast"/.test(v.detail)), 'a toast under the veil is covered');
   assert.ok(!found.some((v) => /data-action="ok"/.test(v.selector)), 'the clean 48 px button must pass');
   const desktop = await auditPage(page, { touch: false });
@@ -72,6 +77,19 @@ try {
   assert.equal(resized.sizeChanged, '120x120 → 60x60');
   await ctx.close();
 
+  // iCodeWoodsGames/web-game-kit#16: a .85rem label under a 12.67 px root is 10.77 px at 920x487 (1.25 % is only 6.1 px).
+  const small = await browser.newContext({ viewport: { width: 920, height: 487 }, deviceScaleFactor: 1 });
+  const sp = await small.newPage();
+  await sp.setContent('<html style="font-size:12.67px"><body style="margin:0"><span id="s" style="font-size:.85rem">Streak 3 days</span></body></html>');
+  const tooSmall = (await auditPage(sp)).filter((v) => v.check === 'text-small');
+  assert.equal(tooSmall.length, 1, JSON.stringify(tooSmall));
+  assert.match(tooSmall[0].detail, /10\.77 px < 12\.00 px/);
+  await sp.evaluate(() => { document.getElementById('s').style.fontSize = 'max(12px, .85rem)'; });
+  assert.deepEqual((await auditPage(sp)).filter((v) => v.check === 'text-small'), [], 'max(12px, .85rem) passes');
+  await sp.setViewportSize({ width: 1920, height: 1080 });
+  assert.match((await auditPage(sp)).find((v) => v.check === 'text-small')?.detail ?? '', /12\.00 px < 13\.50 px/, '1.25 % of a 1080 px frame is the floor');
+  await small.close();
+
   const matrix = await runLayoutMatrix({
     browser,
     url,
@@ -84,7 +102,7 @@ try {
   assert.equal(matrix.audited, 1);
   assert.ok(matrix.violations.some((v) => v.check === 'label-squeezed'));
   assert.ok(matrix.violations.some((v) => v.check === 'tap-small'));
-  console.log(`✅ layout-e2e: ${found.length} DOM violations as expected, canvas labels, world boxes, screenshot diff and the matrix runner all work in real Chromium`);
+  console.log(`✅ layout-e2e: ${found.length} DOM violations as expected, text floor, canvas labels, world boxes, screenshot diff and the matrix runner all work in real Chromium`);
 } finally {
   await browser.close();
   server.close();

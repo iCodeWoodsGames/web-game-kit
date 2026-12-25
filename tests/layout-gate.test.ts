@@ -42,10 +42,10 @@ test('page wrappers pass the in-page functions and their options to Playwright',
   assert.equal(await auditPage(page), 'ran');
   assert.deepEqual(calls[0], [
     collectLayoutViolations,
-    { touch: false, minTarget: 44, interactiveSel: INTERACTIVE, toastSel: null, modalSel: null, ignoreSel: null, describeAttrs: DESCRIBE_ATTRS },
+    { touch: false, minTarget: 44, minTextPx: 12, minTextRatio: 0.0125, interactiveSel: INTERACTIVE, toastSel: null, modalSel: null, ignoreSel: null, describeAttrs: DESCRIBE_ATTRS },
   ]);
-  await auditPage(page, { touch: true, minTarget: 48, interactiveSel: 'button', toastSel: '.t', modalSel: '.m', ignoreSel: '.b', describeAttrs: ['data-x'] });
-  assert.deepEqual(calls[1][1], { touch: true, minTarget: 48, interactiveSel: 'button', toastSel: '.t', modalSel: '.m', ignoreSel: '.b', describeAttrs: ['data-x'] });
+  await auditPage(page, { touch: true, minTarget: 48, minTextPx: 0, minTextRatio: 0, interactiveSel: 'button', toastSel: '.t', modalSel: '.m', ignoreSel: '.b', describeAttrs: ['data-x'] });
+  assert.deepEqual(calls[1][1], { touch: true, minTarget: 48, minTextPx: 0, minTextRatio: 0, interactiveSel: 'button', toastSel: '.t', modalSel: '.m', ignoreSel: '.b', describeAttrs: ['data-x'] });
   assert.deepEqual(await readCanvasLabels(page), []);
   assert.equal(calls[2][1], 0.85);
   await readCanvasLabels(page, { minRatio: 0.9 });
