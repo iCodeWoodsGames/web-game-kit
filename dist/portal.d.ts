@@ -435,9 +435,12 @@ export declare class PortalBridge<TIap extends string = string, TLang extends st
     supportsIap(): boolean;
     /** Bridge payments on a host that supports them (`payments.isSupported`), else null. */
     private pgPayments;
+    /** `pgPayments()` where the host also sells: null on Playgama's qualification sandbox. Restoring ownership skips this. */
+    private pgSales;
     /**
-     * True where the player can buy remove-ads: a live Playgama Bridge whose host supports payments. Show the buy button
-     * only while this is true and `adsRemoved()` is false; elsewhere there is no button.
+     * True where the player can buy remove-ads: a live Playgama Bridge whose host supports payments, except Playgama's
+     * qualification sandbox (`sb-<id>.games.playgama.net`), where purchases are disabled. Show the buy button only while
+     * this is true and `adsRemoved()` is false; elsewhere there is no button.
      */
     supportsRemoveAds(): boolean;
     /** True once the player owns remove-ads on this platform: `requestMidgameAd()` then never shows an ad; rewarded ads stay. */
@@ -456,7 +459,7 @@ export declare class PortalBridge<TIap extends string = string, TLang extends st
     buyRemoveAds(): Promise<boolean>;
     /**
      * The platform's localized remove-ads price from Bridge `getCatalog()` (e.g. `'$1.99'`), or null where payments are
-     * unsupported, the catalog lacks the product or does not answer within `initTimeoutMs`.
+     * unsupported (or the qualification sandbox), the catalog lacks the product or does not answer within `initTimeoutMs`.
      */
     removeAdsPrice(): Promise<string | null>;
     /**

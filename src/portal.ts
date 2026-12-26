@@ -260,6 +260,9 @@ export function detectLangFromCode(raw: string | null | undefined): KitLang {
 /** Shortest GamePix ad call that can have shown an ad; the live Player answers a no-fill in about 1.5 s. */
 const GAMEPIX_MIN_AD_MS = 4000;
 
+/** Playgama's qualification sandbox: Bridge still reports payments, but purchases are disabled there (rule 2.4, #20). */
+const PLAYGAMA_SANDBOX_HOST = /^sb-[^.]+\.games\.playgama\.net$/i;
+
 const memoryStore = new Map<string, string>();
 const memorySession = new Map<string, string>();
 /** Set once Playgama storage loaded on `win`: Playgama allows saves only through Bridge storage, never localStorage. */
@@ -641,12 +644,19 @@ export class PortalBridge<TIap extends string = string, TLang extends string = K
     return payments?.isSupported === true ? payments : null;
   }
 
+  /** `pgPayments()` where the host also sells: null on Playgama's qualification sandbox. Restoring ownership skips this. */
+  private pgSales(): PlaygamaPayments | null {
+    const payments = this.pgPayments();
+    return payments && !PLAYGAMA_SANDBOX_HOST.test(window.location?.hostname ?? '') ? payments : null;
+  }
+
   /**
-   * True where the player can buy remove-ads: a live Playgama Bridge whose host supports payments. Show the buy button
-   * only while this is true and `adsRemoved()` is false; elsewhere there is no button.
+   * True where the player can buy remove-ads: a live Playgama Bridge whose host supports payments, except Playgama's
+   * qualification sandbox (`sb-<id>.games.playgama.net`), where purchases are disabled. Show the buy button only while
+   * this is true and `adsRemoved()` is false; elsewhere there is no button.
    */
   supportsRemoveAds(): boolean {
-    return Boolean(this.pgPayments()?.purchase);
+    return Boolean(this.pgSales()?.purchase);
   }
 
   /** True once the player owns remove-ads on this platform: `requestMidgameAd()` then never shows an ad; rewarded ads stay. */
@@ -682,7 +692,7 @@ export class PortalBridge<TIap extends string = string, TLang extends string = K
    * owns (bought in another session) is restored. A second tap while the purchase is open is ignored.
    */
   async buyRemoveAds(): Promise<boolean> {
-    const payments = this.pgPayments();
+    const payments = this.pgSales();
     if (this.adsOwned || this.purchaseInFlight || !payments?.purchase) return this.adsOwned;
     this.purchaseInFlight = true;
     try {
@@ -699,10 +709,10 @@ export class PortalBridge<TIap extends string = string, TLang extends string = K
 
   /**
    * The platform's localized remove-ads price from Bridge `getCatalog()` (e.g. `'$1.99'`), or null where payments are
-   * unsupported, the catalog lacks the product or does not answer within `initTimeoutMs`.
+   * unsupported (or the qualification sandbox), the catalog lacks the product or does not answer within `initTimeoutMs`.
    */
   async removeAdsPrice(): Promise<string | null> {
-    const payments = this.pgPayments();
+    const payments = this.pgSales();
     if (!payments?.getCatalog) return null;
     const catalog = await withTimeout(Promise.resolve().then(() => payments.getCatalog!()), [], this.initTimeoutMs);
     const item = Array.isArray(catalog) ? catalog.find((entry) => entry?.id === this.removeAdsProductId) : undefined;

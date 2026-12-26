@@ -58,9 +58,10 @@ function analyticsSpy() {
   return { events, analytics };
 }
 
-async function playgamaBridge(t: TestContext, bridgeSdk: unknown, opts?: PortalBridgeOptions<string, string>) {
+async function playgamaBridge(t: TestContext, bridgeSdk: unknown, opts?: PortalBridgeOptions<string, string>, hostname?: string) {
   const local = new MemoryStorage();
-  stubGlobals(t, { window: { __PORTAL_TARGET__: 'playgama', bridge: bridgeSdk }, localStorage: local });
+  const location = hostname === undefined ? {} : { location: { hostname } };
+  stubGlobals(t, { window: { __PORTAL_TARGET__: 'playgama', bridge: bridgeSdk, ...location }, localStorage: local });
   const spy = analyticsSpy();
   const bridge = new PortalBridge({ analytics: spy.analytics, ...opts });
   const lang = await bridge.init();
@@ -444,6 +445,29 @@ test('Remove-ads is hidden where Bridge payments are unsupported or missing, and
   await itch.init();
   assert.equal(itch.supportsRemoveAds(), false);
   assert.equal(await itch.buyRemoveAds(), false);
+});
+
+test('Remove-ads is not sold on Playgama\'s qualification sandbox, where purchases are disabled; ownership still restores', async (t) => {
+  for (const hostname of ['sb-abc123.games.playgama.net', 'SB-abc123.Games.Playgama.net']) {
+    const pay = paymentsFake();
+    const { bridge } = await playgamaBridge(t, playgamaFake({ payments: pay.payments }).bridge, undefined, hostname);
+    assert.equal(bridge.supportsRemoveAds(), false, hostname);
+    assert.equal(await bridge.removeAdsPrice(), null);
+    assert.equal(await bridge.buyRemoveAds(), false);
+    assert.deepEqual(pay.calls, ['getPurchases'], 'no store dialog on the sandbox');
+    pay.owned.push({ id: 'remove_ads' });
+    assert.equal(await bridge.restoreRemoveAds(), true);
+    assert.equal(await bridge.requestMidgameAd(), false);
+  }
+  for (const hostname of ['abc123.games.playgama.net', 'sb-abc123.games.playgama.net.evil.example', 'sb-a.b.games.playgama.net', 'playgama.com']) {
+    const pay = paymentsFake();
+    const { bridge } = await playgamaBridge(t, playgamaFake({ payments: pay.payments }).bridge, undefined, hostname);
+    assert.equal(bridge.supportsRemoveAds(), true, hostname);
+    assert.equal(await bridge.removeAdsPrice(), '$1.99');
+    const buying = bridge.buyRemoveAds();
+    pay.settle(true);
+    assert.equal(await buying, true);
+  }
 });
 
 test('Remove-ads price: null without the product, a price, or an answer within initTimeoutMs', async (t) => {
