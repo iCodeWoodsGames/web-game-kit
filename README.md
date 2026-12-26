@@ -17,7 +17,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.12.0
+npm install github:iCodeWoodsGames/web-game-kit#v1.13.0
 ```
 
 ## Quickstart
@@ -203,6 +203,10 @@ if (sender.enabled) {
 - **Privacy text**: say that a typed message is sent only when the player presses Send, and name Umami.
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
+
+## Upgrade from v1.12.0
+
+Install the v1.13.0 tag. On Playgama's qualification sandbox (`sb-<id>.games.playgama.net`) `supportsRemoveAds()` is now false, `removeAdsPrice()` null and `buyRemoveAds()` opens nothing, because purchases are disabled there while Bridge still reports payments (#20); ownership still restores. A game that hid the button there itself (mini-mart-rush `onPlaygamaSandbox`) can drop that guard. New optional `detectLang(raw)` in `createPortalBridge` maps the portal's raw language code with the game's own rule (#17, see Portal language above); a game that passes nothing keeps the kit table.
 
 ## Upgrade from v1.11.0
 
