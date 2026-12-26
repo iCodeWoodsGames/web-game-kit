@@ -983,6 +983,43 @@ test('GamePix init goes live with a kit language only when the Player picks one 
   assert.equal(await bare.init(), null, 'an SDK without lang() leaves the language to the game');
 });
 
+const gameLang = (raw: string) => ({ tr: 'tr', uk: 'uk', be: 'ru' } as Record<string, 'tr' | 'uk' | 'ru'>)[raw.slice(0, 2).toLowerCase()] ?? null;
+
+test('init maps GamePix and Playhop languages with the kit table by default and with the game\'s detectLang', async (t) => {
+  const portals = {
+    gamepix: (raw: string | undefined) => ({ __PORTAL_TARGET__: 'gamepix', GamePix: gamePixFake({ lang: () => raw as string }).sdk }),
+    playhop: (raw: string | undefined) => ({ YaGames: { init: async () => ({ environment: { i18n: { lang: raw } } }) } }),
+  };
+  const rows: Array<[keyof typeof portals, string | undefined, string | null, string | null]> = [
+    // portal, raw code, kit default, game's detectLang
+    ['gamepix', 'tr', null, 'tr'],
+    ['gamepix', 'tr-TR', null, 'tr'],
+    ['gamepix', 'uk', 'ru', 'uk'],
+    ['gamepix', 'be', 'ru', 'ru'],
+    ['gamepix', 'en', null, null],
+    ['gamepix', undefined, null, null],
+    ['playhop', 'tr', 'en', 'tr'],
+    ['playhop', 'uk', 'ru', 'uk'],
+    ['playhop', 'be', 'ru', 'ru'],
+    ['playhop', '', null, null],
+  ];
+  for (const [portal, raw, kit, game] of rows) {
+    stubGlobals(t, { window: portals[portal](raw) });
+    assert.equal(await new PortalBridge().init(), kit, `${portal} ${raw} default`);
+    stubGlobals(t, { window: portals[portal](raw) });
+    assert.equal(await createPortalBridge({ detectLang: gameLang }).init(), game, `${portal} ${raw} detectLang`);
+  }
+  const errors: string[] = [];
+  const analytics = { trackError: (_kind: string, message: string) => errors.push(message) } as unknown as PlatformAnalytics;
+  for (const opts of [{ analytics }, {}]) {
+    stubGlobals(t, { window: portals.playhop('tr') });
+    const bridge = createPortalBridge({ ...opts, detectLang: () => { throw new Error('game bug'); } });
+    assert.equal(await bridge.init(), null, 'a throwing detectLang leaves the language to the game');
+    assert.deepEqual([bridge.provider, bridge.sdkReady], ['playhop', true], 'and never knocks the SDK offline');
+  }
+  assert.deepEqual(errors, ['detectLang("tr"): Error: game bug']);
+});
+
 test('a GamePix build whose SDK is blocked runs standalone, ad-blocked, and grants nothing', async (t) => {
   t.mock.timers.enable({ apis: ['setTimeout'] });
   stubGlobals(t, { window: { __PORTAL_TARGET__: 'gamepix' } });

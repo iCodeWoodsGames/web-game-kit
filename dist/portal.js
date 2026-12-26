@@ -232,6 +232,7 @@ export class PortalBridge {
     y8Accounts;
     storageKeys;
     removeAdsProductId;
+    customLang;
     constructor(opts = {}) {
         this.midgameCooldownMs = Math.max(180_000, opts.midgameCooldownMs ?? 185_000);
         this.cloudSaveKey = opts.cloudSaveKey ?? 'game_save';
@@ -246,6 +247,7 @@ export class PortalBridge {
         this.y8Config = opts.y8;
         this.y8Accounts = opts.y8Accounts ?? false;
         this.storageKeys = opts.storageKeys ?? [];
+        this.customLang = opts.detectLang;
         this.removeAdsProductId = opts.removeAdsProductId ?? 'remove_ads';
     }
     /** Replacing the hooks while the game is paused (a GameMonetize splash at boot, an ad) reports the pause again. */
@@ -437,7 +439,7 @@ export class PortalBridge {
                     this.sdkReady = true;
                     const rawLang = this.yaSdk.environment?.i18n?.lang;
                     if (rawLang)
-                        detectedLang = detectLangFromCode(rawLang);
+                        detectedLang = this.portalLang(rawLang);
                     try {
                         this.yaPlayer = (await this.yaSdk.getPlayer?.({ scopes: false })) ?? null;
                         const data = await this.yaPlayer?.getData?.([this.cloudSaveKey]);
@@ -542,7 +544,7 @@ export class PortalBridge {
         }
         // Owned remove-ads is known before the first screen when Bridge answers in time; later answers still apply.
         await withTimeout(this.pgRestore, false, Math.max(0, timeoutMs - (Date.now() - started)));
-        return detectLangFromCode(pg.platform?.language);
+        return this.portalLang(pg.platform?.language);
     }
     /** Catches a late Bridge up on what the game already reported: `game_ready` and an open level. */
     attachLatePlaygama(pg, clock) {
@@ -750,10 +752,24 @@ export class PortalBridge {
      */
     gamePixLang(gp) {
         try {
-            const lang = detectLangFromCode(gp.lang?.());
+            const lang = this.portalLang(gp.lang?.());
             return lang === 'en' ? null : lang;
         }
         catch {
+            return null;
+        }
+    }
+    /** The game's `detectLang` mapping of a raw portal code, else `detectLangFromCode` (which maps a missing code to `'en'`). */
+    portalLang(raw) {
+        if (!this.customLang)
+            return detectLangFromCode(raw);
+        if (!raw)
+            return null;
+        try {
+            return this.customLang(raw);
+        }
+        catch (error) {
+            this.analytics?.trackError('runtime', `detectLang(${JSON.stringify(raw)}): ${String(error)}`, 'portal');
             return null;
         }
     }

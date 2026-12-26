@@ -388,7 +388,7 @@ export interface PortalHooks<TIap extends string = string> {
   onAdsRemoved?: () => void;
 }
 
-export interface PortalBridgeOptions<TIap extends string = string> {
+export interface PortalBridgeOptions<TIap extends string = string, TLang extends string = KitLang> {
   /**
    * Minimum milliseconds between midgame breaks on portals whose SDK does not pace ads itself (Playhop, GamePix;
    * default 185_000ms, never below 180_000ms). Ignored on Poki and CrazyGames: their SDKs pace ads, so the game asks at every natural
@@ -435,6 +435,12 @@ export interface PortalBridgeOptions<TIap extends string = string> {
    * (default: `'remove_ads'`). Its price is set in each platform's console.
    */
   removeAdsProductId?: string;
+  /**
+   * Maps the portal's raw language code (Playgama `platform.language`, GamePix `lang()`, Playhop `i18n.lang`) to the
+   * language `init()` returns, or `null` to leave it to the game (default: `detectLangFromCode`). Called only with a
+   * non-empty code; a mapper that throws makes `init()` return `null` and reports to `trackError`.
+   */
+  detectLang?: (raw: string) => TLang | null;
 }
 
 async function waitForSdk(target: PortalTarget, timeoutMs: number): Promise<number> {
@@ -497,7 +503,7 @@ function withTimeout<T>(promise: Promise<T>, fallback: T, ms: number): Promise<T
   });
 }
 
-export class PortalBridge<TIap extends string = string> {
+export class PortalBridge<TIap extends string = string, TLang extends string = KitLang> {
   public provider: PortalProvider = 'standalone';
   public sdkReady = false;
   public adInProgress = false;
@@ -553,8 +559,9 @@ export class PortalBridge<TIap extends string = string> {
   private readonly y8Accounts: boolean;
   private readonly storageKeys: readonly string[];
   private readonly removeAdsProductId: string;
+  private readonly customLang?: (raw: string) => TLang | null;
 
-  constructor(opts: PortalBridgeOptions<TIap> = {}) {
+  constructor(opts: PortalBridgeOptions<TIap, TLang> = {}) {
     this.midgameCooldownMs = Math.max(180_000, opts.midgameCooldownMs ?? 185_000);
     this.cloudSaveKey = opts.cloudSaveKey ?? 'game_save';
     this.leaderboardName = opts.leaderboardName ?? 'score';
@@ -568,6 +575,7 @@ export class PortalBridge<TIap extends string = string> {
     this.y8Config = opts.y8;
     this.y8Accounts = opts.y8Accounts ?? false;
     this.storageKeys = opts.storageKeys ?? [];
+    this.customLang = opts.detectLang;
     this.removeAdsProductId = opts.removeAdsProductId ?? 'remove_ads';
   }
 
@@ -713,10 +721,10 @@ export class PortalBridge<TIap extends string = string> {
     return t === 'itch' || t === 'dev' || t === 'gamejolt' || t === 'gamemonetize';
   }
 
-  async init(): Promise<KitLang | null> {
+  async init(): Promise<TLang | null> {
     if (this.initialized || typeof window === 'undefined') return null;
     this.initialized = true;
-    let detectedLang: KitLang | null = null;
+    let detectedLang: TLang | null = null;
 
     try {
       const target = this.getTarget();
@@ -756,7 +764,7 @@ export class PortalBridge<TIap extends string = string> {
           this.provider = 'playhop';
           this.sdkReady = true;
           const rawLang = this.yaSdk.environment?.i18n?.lang;
-          if (rawLang) detectedLang = detectLangFromCode(rawLang);
+          if (rawLang) detectedLang = this.portalLang(rawLang);
 
           try {
             this.yaPlayer = (await this.yaSdk.getPlayer?.({ scopes: false })) ?? null;
@@ -822,7 +830,7 @@ export class PortalBridge<TIap extends string = string> {
    * A Bridge slower than `timeoutMs` boots the game standalone and attaches when `initialize()` resolves: ads, pause,
    * audio and lifecycle messages then reach it, but the session keeps localStorage (no storage swap mid-session).
    */
-  private async attachPlaygama(pg: PlaygamaBridgeSDK, timeoutMs: number): Promise<KitLang | null> {
+  private async attachPlaygama(pg: PlaygamaBridgeSDK, timeoutMs: number): Promise<TLang | null> {
     const started = Date.now();
     const clock = performance.now();
     const initialized = Promise.resolve(pg.initialize!()).then(() => true, () => false);
@@ -853,7 +861,7 @@ export class PortalBridge<TIap extends string = string> {
     }
     // Owned remove-ads is known before the first screen when Bridge answers in time; later answers still apply.
     await withTimeout(this.pgRestore, false, Math.max(0, timeoutMs - (Date.now() - started)));
-    return detectLangFromCode(pg.platform?.language);
+    return this.portalLang(pg.platform?.language);
   }
 
   /** Catches a late Bridge up on what the game already reported: `game_ready` and an open level. */
@@ -1057,11 +1065,23 @@ export class PortalBridge<TIap extends string = string> {
    * GamePix defaults `lang()` to `'en'` when its Player has no choice, and offers languages the kit lacks, so only a
    * kit language other than English overrides the game's own (browser) language detection.
    */
-  private gamePixLang(gp: GamePixSDK): KitLang | null {
+  private gamePixLang(gp: GamePixSDK): TLang | null {
     try {
-      const lang = detectLangFromCode(gp.lang?.());
+      const lang = this.portalLang(gp.lang?.());
       return lang === 'en' ? null : lang;
     } catch {
+      return null;
+    }
+  }
+
+  /** The game's `detectLang` mapping of a raw portal code, else `detectLangFromCode` (which maps a missing code to `'en'`). */
+  private portalLang(raw: string | null | undefined): TLang | null {
+    if (!this.customLang) return detectLangFromCode(raw) as TLang;
+    if (!raw) return null;
+    try {
+      return this.customLang(raw);
+    } catch (error) {
+      this.analytics?.trackError('runtime', `detectLang(${JSON.stringify(raw)}): ${String(error)}`, 'portal');
       return null;
     }
   }
@@ -1574,8 +1594,8 @@ export class PortalBridge<TIap extends string = string> {
   }
 }
 
-export function createPortalBridge<TIap extends string = string>(
-  opts?: PortalBridgeOptions<TIap>,
-): PortalBridge<TIap> {
-  return new PortalBridge<TIap>(opts);
+export function createPortalBridge<TIap extends string = string, TLang extends string = KitLang>(
+  opts?: PortalBridgeOptions<TIap, TLang>,
+): PortalBridge<TIap, TLang> {
+  return new PortalBridge<TIap, TLang>(opts);
 }

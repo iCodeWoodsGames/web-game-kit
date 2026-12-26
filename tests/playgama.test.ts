@@ -58,7 +58,7 @@ function analyticsSpy() {
   return { events, analytics };
 }
 
-async function playgamaBridge(t: TestContext, bridgeSdk: unknown, opts?: PortalBridgeOptions) {
+async function playgamaBridge(t: TestContext, bridgeSdk: unknown, opts?: PortalBridgeOptions<string, string>) {
   const local = new MemoryStorage();
   stubGlobals(t, { window: { __PORTAL_TARGET__: 'playgama', bridge: bridgeSdk }, localStorage: local });
   const spy = analyticsSpy();
@@ -66,6 +66,23 @@ async function playgamaBridge(t: TestContext, bridgeSdk: unknown, opts?: PortalB
   const lang = await bridge.init();
   return { bridge, lang, local, events: spy.events };
 }
+
+test('Playgama init maps platform.language with the kit table by default and with the game\'s detectLang', async (t) => {
+  const detectLang = (raw: string) => ({ tr: 'tr', uk: 'uk', be: 'ru' } as Record<string, string>)[raw.slice(0, 2).toLowerCase()] ?? null;
+  const rows: Array<[string | undefined, string, string | null]> = [
+    ['tr', 'en', 'tr'],
+    ['tr-TR', 'en', 'tr'],
+    ['uk', 'ru', 'uk'],
+    ['be', 'ru', 'ru'],
+    [undefined, 'en', null],
+  ];
+  for (const [language, kit, game] of rows) {
+    assert.equal((await playgamaBridge(t, playgamaFake({ platform: { language } }).bridge)).lang, kit, `${language} default`);
+    assert.equal((await playgamaBridge(t, playgamaFake({ platform: { language } }).bridge, { detectLang })).lang, game, `${language} detectLang`);
+  }
+  const thrown = await playgamaBridge(t, playgamaFake({ platform: { language: 'tr' } }).bridge, { detectLang: () => { throw new Error('game bug'); } });
+  assert.deepEqual([thrown.lang, thrown.bridge.provider, thrown.events], [null, 'playgama', ['error:detectLang("tr"): Error: game bug']]);
+});
 
 test('Playgama boots through Bridge and relays language, loading, game_ready, links, host pause and host audio', async (t) => {
   const fake = playgamaFake({ platform: { isPaused: true, isAudioEnabled: false, isExternalLinksAllowed: false } });

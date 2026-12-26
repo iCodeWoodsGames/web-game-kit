@@ -65,6 +65,16 @@ const bugUrl = buildGitHubBugUrl(slip, {
 });
 ```
 
+**Portal language.** `init()` maps the portal's language (Playgama `platform.language`, GamePix `lang()`, Playhop `i18n.lang`) onto the kit's five languages with `detectLangFromCode` (Ukrainian and Belarusian become `ru`, anything else unknown `en`). A game with other languages or its own rule passes `detectLang`: it gets the raw portal code (`'tr-TR'`) and returns the game's language, or `null` to keep the game's own detection; `init()` returns that answer. It is called only when the portal names a language, and one that throws makes `init()` return `null` and reports to `trackError`.
+
+```ts
+const portal = createPortalBridge({
+  analytics,
+  detectLang: (raw) => ({ tr: 'tr', uk: 'uk', en: 'en' } as const)[raw.slice(0, 2).toLowerCase()] ?? null,
+});
+const portalLang = await portal.init(); // 'tr' | 'uk' | 'en' | null
+```
+
 ## Portal Packaging CLI (`web-game-pack`)
 
 Add to your game's `package.json`:
@@ -104,7 +114,7 @@ Add `"gamepix"` to `portals`; it is not a default target. GamePix bans outbound 
 - **Lifecycle**: `portal.setLoadingProgress(percent)` (0-100, optional) feeds that bar while assets load; `signalReady()` sends `lifecycle.loaded()`, and ad requests wait for that handshake; the first `gameplayStart()` sends `lifecycle.gameStart()`; `happytime()` sends `happyMoment()`.
 - **Pause**: `onAdPause(true/false)` also fires on the Player's own `pause` / `resume` events, at most once per change even when GamePix sends them twice; it must pause gameplay and mute all audio.
 - **Ads**: SDK v3 answers a closed ad and a no-fill alike with `{ success: false }` and sends `pause` and `resume` around every call, a no-fill included; only a `pause` in a call that lasted at least 4 s means an ad appeared (a live no-fill answers in about 1.5 s). So `requestRewardedAd()` rewards only on `{ success: true }`; a `success: false` after such a shown ad is `cancelled` (analytics stage `skip`), any other is `unavailable` (stage `nofill`: tell the player no ad is available right now, never "watch the full ad"), and a request the SDK refuses or that rejects or times out is `error`. `requestMidgameAd()` returns true only when `ads.interstitial()` reports `success` after such a shown ad. Outside a real GamePix Player the SDK resolves interstitials with `success: true` without showing an ad and rewarded ads with `success: false` (measured with the live SDK in headless Chromium, 2026-12-09); on www.gamepix.com a no-fill reward resolves `success: false` after about 1.5 s with `pause` at 1 ms and `resume` at the answer, and a no-fill interstitial in 1 ms (2026-12-10, #9, #10). Never grant anything for a midgame. GamePix does not promise to pace breaks, so the bridge keeps `midgameCooldownMs` (185 s by default) there, counted from every interstitial flow that reports `success`; ask only at natural pauses, never from a timer.
-- **Language**: `init()` returns GamePix's `lang()` only when it is a kit language other than English (today `pt`); otherwise it returns `null` and the game keeps its own browser-language detection, as GamePix's guidelines ask.
+- **Language**: `init()` returns GamePix's `lang()` only when it maps (by `detectLang`, else the kit table) to a language other than English; otherwise it returns `null` and the game keeps its own browser-language detection, as GamePix's guidelines ask.
 - **Blocked SDK**: without `window.GamePix` after `initTimeoutMs`, the game runs standalone with `isAdBlocked()` true and no rewards.
 
 ### GameDistribution and GameMonetize (opt-in)

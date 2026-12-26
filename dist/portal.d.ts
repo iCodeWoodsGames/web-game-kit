@@ -302,7 +302,7 @@ export interface PortalHooks<TIap extends string = string> {
      */
     onAdsRemoved?: () => void;
 }
-export interface PortalBridgeOptions<TIap extends string = string> {
+export interface PortalBridgeOptions<TIap extends string = string, TLang extends string = KitLang> {
     /**
      * Minimum milliseconds between midgame breaks on portals whose SDK does not pace ads itself (Playhop, GamePix;
      * default 185_000ms, never below 180_000ms). Ignored on Poki and CrazyGames: their SDKs pace ads, so the game asks at every natural
@@ -349,8 +349,14 @@ export interface PortalBridgeOptions<TIap extends string = string> {
      * (default: `'remove_ads'`). Its price is set in each platform's console.
      */
     removeAdsProductId?: string;
+    /**
+     * Maps the portal's raw language code (Playgama `platform.language`, GamePix `lang()`, Playhop `i18n.lang`) to the
+     * language `init()` returns, or `null` to leave it to the game (default: `detectLangFromCode`). Called only with a
+     * non-empty code; a mapper that throws makes `init()` return `null` and reports to `trackError`.
+     */
+    detectLang?: (raw: string) => TLang | null;
 }
-export declare class PortalBridge<TIap extends string = string> {
+export declare class PortalBridge<TIap extends string = string, TLang extends string = KitLang> {
     provider: PortalProvider;
     sdkReady: boolean;
     adInProgress: boolean;
@@ -406,7 +412,8 @@ export declare class PortalBridge<TIap extends string = string> {
     private readonly y8Accounts;
     private readonly storageKeys;
     private readonly removeAdsProductId;
-    constructor(opts?: PortalBridgeOptions<TIap>);
+    private readonly customLang?;
+    constructor(opts?: PortalBridgeOptions<TIap, TLang>);
     /** Replacing the hooks while the game is paused (a GameMonetize splash at boot, an ad) reports the pause again. */
     setHooks(hooks: PortalHooks<TIap>): void;
     /** Defaults unannotated production builds to `defaultTarget` (`'itch'`). */
@@ -457,7 +464,7 @@ export declare class PortalBridge<TIap extends string = string> {
      * Playgama decides per host (`isExternalLinksAllowed`).
      */
     supportsExternalLinks(): boolean;
-    init(): Promise<KitLang | null>;
+    init(): Promise<TLang | null>;
     /**
      * Initializes Playgama Bridge before the game boots, then loads `storageKeys` in one call. Bridge storage replaces
      * localStorage only after that load succeeded, so a failed load never overwrites the player's cloud save.
@@ -503,6 +510,8 @@ export declare class PortalBridge<TIap extends string = string> {
      * kit language other than English overrides the game's own (browser) language detection.
      */
     private gamePixLang;
+    /** The game's `detectLang` mapping of a raw portal code, else `detectLangFromCode` (which maps a missing code to `'en'`). */
+    private portalLang;
     private setPaused;
     /** The game stays paused while the bridge runs an ad flow, a network SDK asked for a pause or Playgama paused it. */
     private applyPause;
@@ -570,5 +579,5 @@ export declare class PortalBridge<TIap extends string = string> {
     saveCloud(rawJson: string, immediate?: boolean): void;
     submitLeaderboardScore(score: number): void;
 }
-export declare function createPortalBridge<TIap extends string = string>(opts?: PortalBridgeOptions<TIap>): PortalBridge<TIap>;
+export declare function createPortalBridge<TIap extends string = string, TLang extends string = KitLang>(opts?: PortalBridgeOptions<TIap, TLang>): PortalBridge<TIap, TLang>;
 export {};
