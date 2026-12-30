@@ -32,3 +32,4 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npm run e2e:layout
       - run: npm run e2e:focus
+      - run: npm run e2e:splash

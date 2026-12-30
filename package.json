@@ -52,7 +52,8 @@
     "test:coverage": "node scripts/unit-coverage.mjs",
     "check": "npm run typecheck && npm run build && node scripts/unit-coverage.mjs --check",
     "e2e:layout": "node scripts/layout-e2e.mjs",
-    "e2e:focus": "node scripts/focus-e2e.mjs"
+    "e2e:focus": "node scripts/focus-e2e.mjs",
+    "e2e:splash": "node scripts/splash-e2e.mjs"
   },
   "engines": {
     "node": ">=18.0.0"

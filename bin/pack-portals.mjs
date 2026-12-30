@@ -23,7 +23,8 @@ const SDK_EVENT_RELAY = 'function(e){var f=window.__PORTAL_SDK_EVENT__;' +
   'if(f){f(e)}else{(window.__PORTAL_SDK_EVENTS__=window.__PORTAL_SDK_EVENTS__||[]).push(e)}}';
 
 // Async tags let a branded splash paint first. GamePix is the exception: its SDK syncs localStorage with the
-// GamePix Player and loses anything written before it loads, so it loads synchronously, ahead of the game.
+// GamePix Player and loses anything written before it loads, so it loads synchronously, ahead of the game
+// (injectGamePix puts it after a splash in <body>, so the page is not blank meanwhile).
 const SDK_TAGS = {
   itch: '',
   gamejolt: '',
@@ -47,6 +48,49 @@ const AUDIT_ALLOWED = {
   // Playgama bans external requests besides its Bridge (technical requirement 1.2.5).
   playgama: new Set([PLAYGAMA_SDK_URL]),
 };
+
+const escapeHtml = (text) => text.replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c]);
+// Comments come first in the alternation, so a commented-out script is never taken for a live one.
+const COMMENT_OR_SCRIPT = /<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script\s*>/gi;
+const isScript = (match) => !match.startsWith('<!--');
+
+// Safari paints nothing of a loading page until it holds 200 characters or a drawing of 32x32 px (an <img> does not
+// count while the SDK blocks), so a title alone would stay invisible there.
+const SPLASH_RING = '<svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="6" ' +
+  'stroke-linecap="round" aria-hidden="true"><path d="M32 8a24 24 0 1 1-24 24"><animateTransform attributeName="transform" ' +
+  'type="rotate" from="0 32 32" to="360 32 32" dur="1s" repeatCount="indefinite"/></path></svg>';
+
+/**
+ * A synchronous SDK in <head> leaves the page blank until it has loaded (#22). Everything that runs script moves to
+ * <body> behind something to look at, in the same order: SDK first, then the game's own head scripts, which may read
+ * the storage the SDK syncs. `signalReady()` removes the splash; `gamepix.splash: false` keeps the game's own markup.
+ */
+function injectGamePix(baseHtml, tags, splash) {
+  const headEnd = baseHtml.search(/<\/head>/i);
+  const headScripts = [];
+  const head = baseHtml.slice(0, headEnd).replace(COMMENT_OR_SCRIPT, (match) => {
+    if (!isScript(match)) return match;
+    headScripts.push(`    ${match}`);
+    return '';
+  });
+  const rest = baseHtml.slice(headEnd);
+  const bodyStart = (/^<\/head>\s*(?:<body(?:\s[^>]*)?>)?/i.exec(rest))[0].length;
+  const block = [...tags, ...headScripts];
+  let position = bodyStart;
+  if (splash === false) {
+    const firstScript = [...rest.matchAll(COMMENT_OR_SCRIPT)].find(([match]) => isScript(match));
+    const bodyEnd = rest.search(/<\/body>/i);
+    position = firstScript?.index ?? (bodyEnd < 0 ? rest.length : bodyEnd);
+  } else {
+    const { text, background = '#111827', color = '#ffffff' } = splash ?? {};
+    const label = text === undefined ? (/<title[^>]*>([\s\S]*?)<\/title>/i.exec(head)?.[1].trim() ?? '') : escapeHtml(text);
+    const style = 'position:fixed;inset:0;z-index:2147483647;display:flex;flex-direction:column;gap:20px;align-items:center;justify-content:center;' +
+      'box-sizing:border-box;padding:24px;text-align:center;pointer-events:none;font:700 28px/1.3 system-ui,sans-serif;' +
+      `background:${background};color:${color}`;
+    block.unshift(`    <div id="kit-boot-splash" style="${escapeHtml(style)}">${SPLASH_RING}${label}</div>`);
+  }
+  return `${head}${rest.slice(0, position)}\n${block.join('\n')}\n${rest.slice(position)}`;
+}
 
 function parseArgs(argv) {
   let root = process.cwd();
@@ -226,7 +270,7 @@ export function packPortals(root = process.cwd()) {
     else if (SDK_TAGS[id]) tags.push(SDK_TAGS[id]);
 
     // Keep an existing CSP meta active, but annotate before the game's first script runs.
-    const html = baseHtml.replace(/(<head(?:\s[^>]*)?>)([\s\S]*?)(<\/head>)/i, (_match, head, content, end) => {
+    const html = id === 'gamepix' ? injectGamePix(baseHtml, tags, cfg.gamepix?.splash) : baseHtml.replace(/(<head(?:\s[^>]*)?>)([\s\S]*?)(<\/head>)/i, (_match, head, content, end) => {
       const firstScript = content.search(/<script\b/i);
       const position = firstScript < 0 ? content.length : firstScript;
       return `${head}${content.slice(0, position)}\n${tags.join('\n')}\n${content.slice(position)}${end}`;

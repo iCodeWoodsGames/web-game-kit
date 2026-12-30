@@ -131,6 +131,55 @@ test('GamePix loads its SDK synchronously in manual lifecycle before the game, w
   assert.match(gamepix.zipPath, /sample-game-v2\.1\.0-gamepix\.zip$/);
 });
 
+/** The GamePix page packed from `html`. */
+function gamepixHtml(t: TestContext, html: string, gamepix?: Record<string, unknown>) {
+  const [{ zipPath }] = packPortals(game(t, { html, config: { portals: ['gamepix'], gamepix } }));
+  return readZipHtml(zipPath);
+}
+
+const assertInOrder = (html: string, parts: string[]) => {
+  const found = parts.map((part) => html.indexOf(part));
+  assert.ok(!found.includes(-1), `missing: ${parts.filter((_, i) => found[i] < 0).join(' | ')}`);
+  assert.deepEqual(found, [...found].sort((a, b) => a - b));
+};
+
+test('GamePix: a splash in <body> comes before the SDK, and head scripts that read storage after it (#22)', (t) => {
+  withoutAnalyticsEnv(t);
+  captureLabels(t);
+  const html = gamepixHtml(t, `<!doctype html><html><head><meta charset="utf-8"><title>Tom &amp; Co</title>
+<!-- <script>old()</script> --><script>theme(localStorage.t)</script>
+<script type="module" src="./assets/app.js"></script><link rel="stylesheet" href="./assets/app.css"></head>
+<body class="dark"><div id="root"></div></body></html>`);
+  assertInOrder(html, [
+    '<title>', '<!-- <script>old()</script> -->', 'app.css', '</head>', '<body class="dark">', 'id="kit-boot-splash"',
+    '<svg width="64" height="64"', '</svg>Tom &amp; Co</div>', '__PORTAL_TARGET__', 'gamepix.sdk.js', 'theme(localStorage.t)', 'type="module"', '<div id="root">',
+  ]);
+  assert.equal(html.match(/theme\(/g)?.length, 1);
+  assert.equal(html.match(/old\(/g)?.length, 1);
+});
+
+test('GamePix: splash text and colours come from portal.config.json, escaped; a page without title or <body> still packs', (t) => {
+  withoutAnalyticsEnv(t);
+  captureLabels(t);
+  const custom = gamepixHtml(t, INDEX_HTML, { splash: { text: 'A <b> & "C"', background: '#123456', color: '#abcdef' } });
+  assert.ok(custom.includes('</svg>A &lt;b&gt; &amp; &quot;C&quot;</div>'));
+  assert.match(custom, /background:#123456;color:#abcdef"/);
+  const bare = gamepixHtml(t, '<head><script src="./assets/app.js"></script></head><p>Play</p>');
+  assertInOrder(bare, ['</head>', 'kit-boot-splash', '</svg></div>', 'gamepix.sdk.js', './assets/app.js', '<p>Play</p>']);
+});
+
+test("GamePix: `splash: false` keeps the game's own splash ahead of the SDK and every script after it", (t) => {
+  withoutAnalyticsEnv(t);
+  captureLabels(t);
+  const off = { splash: false };
+  const page = (body: string) => `<html><head><script>early()</script></head>${body}`;
+  const own = gamepixHtml(t, page('<body><div id="mine"></div><!-- <script>old()</script> --><script src="./assets/app.js"></script></body>'), off);
+  assertInOrder(own, ['id="mine"', 'old()', 'gamepix.sdk.js', 'early()', './assets/app.js']);
+  assert.ok(!own.includes('kit-boot-splash'));
+  assertInOrder(gamepixHtml(t, page('<body><img src="./assets/a.png"></body>'), off), ['a.png', 'gamepix.sdk.js', 'early()', '</body>']);
+  assertInOrder(gamepixHtml(t, page('<img src="./assets/a.png">'), off), ['a.png', 'gamepix.sdk.js', 'early()']);
+});
+
 test('GameDistribution and GameMonetize need a gameId and get their SDK options, an event relay and no analytics', (t) => {
   withoutAnalyticsEnv(t);
   const labels = captureLabels(t);

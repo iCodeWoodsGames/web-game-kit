@@ -522,6 +522,16 @@ test('signalReady tells the live SDK that loading finished, once, and survives S
   assert.doesNotThrow(() => broken.signalReady());
 });
 
+test('signalReady removes the GamePix boot splash, and a page without one is fine (#22)', async (t) => {
+  const page = new Map([['kit-boot-splash', { remove: () => page.delete('kit-boot-splash') }]]);
+  const bridge = await bridgeOn(t, {});
+  stubGlobals(t, { document: { getElementById: (id: string) => page.get(id) ?? null } });
+  assert.equal(page.size, 1);
+  bridge.signalReady();
+  assert.equal(page.size, 0);
+  assert.doesNotThrow(() => new PortalBridge().signalReady());
+});
+
 test('signalReady focuses a framed game once and leaves a top-level page alone (#14)', async (t) => {
   let focused = 0;
   const framed: Record<string, unknown> = { top: {}, focus: () => focused++ };

@@ -154,6 +154,15 @@ function focusEmbeddedGame() {
         // ignore
     }
 }
+/** The splash `web-game-pack` puts in GamePix builds while their SDK loads (#22). */
+function removeBootSplash() {
+    try {
+        document.getElementById('kit-boot-splash')?.remove();
+    }
+    catch {
+        // ignore
+    }
+}
 function withTimeout(promise, fallback, ms) {
     return new Promise((resolve) => {
         let settled = false;
@@ -858,6 +867,7 @@ export class PortalBridge {
         if (this.readySent)
             return;
         this.readySent = true;
+        removeBootSplash();
         try {
             this.cgSdk?.game?.loadingStop?.();
             this.yaSdk?.features?.LoadingAPI?.ready?.();
