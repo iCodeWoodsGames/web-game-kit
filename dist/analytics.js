@@ -1,3 +1,4 @@
+import { listenForPageErrors, rememberError } from './page-errors.js';
 const MAX_ERRORS_PER_SESSION = 10;
 const GA_FLUSH_INTERVAL_MS = 15_000;
 const GA_FLUSH_BATCH_SIZE = 15;
@@ -219,13 +220,7 @@ export class PlatformAnalytics {
         if (this.globalErrorsBound || typeof window === 'undefined')
             return;
         this.globalErrorsBound = true;
-        window.addEventListener('error', (ev) => {
-            this.trackError('pageerror', ev.message || 'Unhandled error', getPhase?.() ?? 'runtime');
-        });
-        window.addEventListener('unhandledrejection', (ev) => {
-            const reason = ev.reason instanceof Error ? ev.reason.message : String(ev.reason ?? 'Unhandled rejection');
-            this.trackError('unhandledrejection', reason, getPhase?.() ?? 'runtime');
-        });
+        listenForPageErrors((type, message, phase) => this.trackError(type, message, phase), getPhase);
     }
     getGaEndpoint(path) {
         const host = this.cfg?.gaSandbox ? 'https://sandbox-api.gameanalytics.com' : 'https://api.gameanalytics.com';
@@ -451,12 +446,7 @@ export class PlatformAnalytics {
     }
     trackError(type, message, phase) {
         const cleanMsg = String(message || type).slice(0, 300);
-        const summary = `[${type}${phase ? `@${phase}` : ''}] ${cleanMsg.slice(0, 120)}`;
-        if (!this.recentErrors.includes(summary)) {
-            this.recentErrors.push(summary);
-            if (this.recentErrors.length > 3)
-                this.recentErrors.shift();
-        }
+        rememberError(this.recentErrors, type, message, phase);
         if (this.backend === 'none')
             return;
         if (this.errorCount >= MAX_ERRORS_PER_SESSION)

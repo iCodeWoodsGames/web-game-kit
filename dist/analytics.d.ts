@@ -1,7 +1,8 @@
+import { type ClientErrorType } from './page-errors.js';
 import type { KitLang, PortalProvider, PortalTarget } from './portal.js';
 export type AnalyticsBackend = 'gameanalytics' | 'yandex_metrica' | 'none';
 export type AnalyticsAdStage = 'impression' | 'start' | 'complete' | 'skip' | 'nofill' | 'error' | 'blocked';
-export type ClientErrorType = 'pageerror' | 'unhandledrejection' | 'webgl_lost' | 'react_error' | 'runtime';
+export type { ClientErrorType } from './page-errors.js';
 export interface AnalyticsConfig {
     gaGameKey?: string;
     gaSecretKey?: string;
@@ -67,6 +68,11 @@ export interface AnalyticsOptions {
     pokiZeroExternal?: boolean;
     /** Optional production host allow-list. A "*.example.com" entry matches subdomains, not the apex. */
     allowedHosts?: readonly string[];
+    /**
+     * Used only by the `./analytics-local` stand-in: the `safeStorage` key of the game's own stats switch, for builds that
+     * still count through the portal's analytics. Without it the stand-in reports statistics as off.
+     */
+    localStatsKey?: string;
 }
 export interface AnalyticsInitParams {
     target: PortalTarget;
@@ -124,4 +130,3 @@ export declare class PlatformAnalytics {
     resetForTest(): void;
 }
 export declare function createAnalytics(opts: AnalyticsOptions): PlatformAnalytics;
-export {};

@@ -234,6 +234,34 @@ if (sender.enabled) {
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
 
+## Builds without our addresses (`/analytics-local`, `/feedback-bridge`)
+
+Y8, GamePix and Playgama builds may not carry the kit's analytics or feedback address, so a game's `y8` build swaps two modules (#29):
+
+- **`/analytics-local`** replaces `/analytics`: the same `createAnalytics` and `resolveAnalyticsBackend`, no network code. It still lists uncaught errors for the feedback slip. `isEnabled()` is false unless the game passes `localStatsKey`, the `safeStorage` key of its own stats switch (for a game that counts through Bridge).
+- **`/feedback-bridge`** sends a player's note on Playgama as one `feedback` event through `bridge.analytics.send`, with the fields and limits of `/feedback-send`. Read it in the Playgama console. On Y8 and GamePix there is no Bridge, so `sender.enabled` is false: show only the copy-only slip. `enabled` turns true when a slow Bridge attaches, so read it when the dialog opens.
+
+```ts
+// vite.config.ts
+resolve: {
+  alias: mode === 'y8' ? [
+    { find: /^@icodewoods\/web-game-kit\/analytics$/, replacement: '@icodewoods/web-game-kit/analytics-local' },
+    // The game's own file around createFeedbackSender, swapped for one around createBridgeFeedbackSender.
+    { find: /^\.\/feedbackSender\.ts$/, replacement: path.resolve(__dirname, 'src/platform/feedbackSender.y8.ts') },
+  ] : [],
+},
+```
+
+```ts
+// src/platform/feedbackSender.y8.ts
+import { createBridgeFeedbackSender } from '@icodewoods/web-game-kit/feedback-bridge';
+
+export const createSender = (version: string, automated: boolean) =>
+  createBridgeFeedbackSender({ gameId: 'my-game', version, enabled: !automated });
+```
+
+Import the game's analytics from `/analytics`, not from the package root: the root also exports the full module. Optional sender settings: `portal` (the note's `portal` field), `deliver` (send it another way, e.g. to the page that frames the game) and `details` (extra fields, scrubbed like the note; name each one on the privacy page).
+
 ## Upgrade from v1.13.0
 
 Install the v1.14.0 tag. New opt-in `createPlayClock({ track, at })` (also `/play-clock`) counts active play seconds for the game's own stats (#25, see Play clock above); nothing is sent unless a game passes its own `track`, and it stays out of the Y8, GamePix, GameDistribution and Playgama builds. The feedback dialog now has Vietnamese and Thai (#21), so a game with its own copy of those strings can drop it. The layout gate compares only the visible part of controls inside a scroller for `overlap` (#26); re-run it with `--update-baseline` if the baseline recorded such false hits.

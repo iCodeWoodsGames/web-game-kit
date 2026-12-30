@@ -19,6 +19,10 @@
       "types": "./dist/analytics.d.ts",
       "import": "./dist/analytics.js"
     },
+    "./analytics-local": {
+      "types": "./dist/analytics-local.d.ts",
+      "import": "./dist/analytics-local.js"
+    },
     "./feedback": {
       "types": "./dist/feedback.d.ts",
       "import": "./dist/feedback.js"
@@ -26,6 +30,10 @@
     "./feedback-send": {
       "types": "./dist/feedback-send.d.ts",
       "import": "./dist/feedback-send.js"
+    },
+    "./feedback-bridge": {
+      "types": "./dist/feedback-bridge.d.ts",
+      "import": "./dist/feedback-bridge.js"
     },
     "./play-clock": {
       "types": "./dist/play-clock.d.ts",

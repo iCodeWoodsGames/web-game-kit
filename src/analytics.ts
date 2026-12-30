@@ -1,8 +1,9 @@
+import { listenForPageErrors, rememberError, type ClientErrorType } from './page-errors.js';
 import type { KitLang, PortalProvider, PortalTarget } from './portal.js';
 
 export type AnalyticsBackend = 'gameanalytics' | 'yandex_metrica' | 'none';
 export type AnalyticsAdStage = 'impression' | 'start' | 'complete' | 'skip' | 'nofill' | 'error' | 'blocked';
-export type ClientErrorType = 'pageerror' | 'unhandledrejection' | 'webgl_lost' | 'react_error' | 'runtime';
+export type { ClientErrorType } from './page-errors.js';
 
 export interface AnalyticsConfig {
   gaGameKey?: string;
@@ -179,6 +180,11 @@ export interface AnalyticsOptions {
   pokiZeroExternal?: boolean;
   /** Optional production host allow-list. A "*.example.com" entry matches subdomains, not the apex. */
   allowedHosts?: readonly string[];
+  /**
+   * Used only by the `./analytics-local` stand-in: the `safeStorage` key of the game's own stats switch, for builds that
+   * still count through the portal's analytics. Without it the stand-in reports statistics as off.
+   */
+  localStatsKey?: string;
 }
 
 export interface AnalyticsInitParams {
@@ -292,13 +298,7 @@ export class PlatformAnalytics {
   bindGlobalErrorHandlers(getPhase?: () => string): void {
     if (this.globalErrorsBound || typeof window === 'undefined') return;
     this.globalErrorsBound = true;
-    window.addEventListener('error', (ev) => {
-      this.trackError('pageerror', ev.message || 'Unhandled error', getPhase?.() ?? 'runtime');
-    });
-    window.addEventListener('unhandledrejection', (ev) => {
-      const reason = ev.reason instanceof Error ? ev.reason.message : String(ev.reason ?? 'Unhandled rejection');
-      this.trackError('unhandledrejection', reason, getPhase?.() ?? 'runtime');
-    });
+    listenForPageErrors((type, message, phase) => this.trackError(type, message, phase), getPhase);
   }
 
   private getGaEndpoint(path: 'init' | 'events'): string {
@@ -512,11 +512,7 @@ export class PlatformAnalytics {
 
   trackError(type: ClientErrorType, message: string, phase?: string): void {
     const cleanMsg = String(message || type).slice(0, 300);
-    const summary = `[${type}${phase ? `@${phase}` : ''}] ${cleanMsg.slice(0, 120)}`;
-    if (!this.recentErrors.includes(summary)) {
-      this.recentErrors.push(summary);
-      if (this.recentErrors.length > 3) this.recentErrors.shift();
-    }
+    rememberError(this.recentErrors, type, message, phase);
 
     if (this.backend === 'none') return;
     if (this.errorCount >= MAX_ERRORS_PER_SESSION) return;
