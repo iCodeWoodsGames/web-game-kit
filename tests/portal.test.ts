@@ -44,12 +44,31 @@ test('detectLangFromCode maps portal locales onto the kit languages, ignoring ca
   for (const missing of ['', null, undefined]) assert.equal(detectLangFromCode(missing), 'en');
 });
 
+test('safeStorage distinguishes a stale save from a session-only write', (t) => {
+  const full = new MemoryStorage();
+  full.setItem('older_save', 'old');
+  full.setItem = () => { throw new Error('QuotaExceededError'); };
+  stubGlobals(t, { window: {}, localStorage: full });
+
+  assert.equal(safeStorage.set('older_save', 'new'), 'failed');
+  assert.equal(safeStorage.get('older_save'), 'old');
+  assert.equal(safeStorage.set('new_save', 'new'), 'session');
+  assert.equal(safeStorage.get('new_save'), 'new');
+});
+
+test('safeStorage reports a save in CrazyGames even if local storage is blocked', (t) => {
+  const data = new MemoryStorage();
+  stubGlobals(t, { window: { CrazyGames: { SDK: { data } } }, localStorage: blockedStorage });
+  assert.equal(safeStorage.set('cloud_only', '1'), 'saved');
+  assert.equal(data.getItem('cloud_only'), '1');
+});
+
 test('safeStorage writes everywhere and reads CrazyGames data first, then localStorage, then memory', (t) => {
   const cgData = new MemoryStorage();
   const local = new MemoryStorage();
   stubGlobals(t, { window: { CrazyGames: { SDK: { data: cgData } } }, localStorage: local });
 
-  safeStorage.set('order_k', 'saved');
+  assert.equal(safeStorage.set('order_k', 'saved'), 'saved');
   assert.equal(cgData.getItem('order_k'), 'saved');
   assert.equal(local.getItem('order_k'), 'saved');
 
@@ -81,7 +100,7 @@ test('safeStorage keeps working from memory when every backing store throws', (t
     localStorage: blockedStorage,
     sessionStorage: blockedStorage,
   });
-  safeStorage.set('blocked_k', 'v1');
+  assert.equal(safeStorage.set('blocked_k', 'v1'), 'session');
   assert.equal(safeStorage.get('blocked_k'), 'v1');
   safeStorage.remove('blocked_k');
   assert.equal(safeStorage.get('blocked_k'), null);

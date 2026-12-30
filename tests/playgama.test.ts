@@ -313,6 +313,20 @@ test('Playgama keeps localStorage when Bridge storage is absent or does not load
   assert.equal(safeStorage.get('save'), 'still local');
 });
 
+test('Playgama storage without a writer keeps a session copy only', async (t) => {
+  const storage = {
+    get: async () => [null],
+    delete: async () => { throw new Error('read only'); },
+  };
+  const fake = playgamaFake({ storage });
+  const { local } = await playgamaBridge(t, fake.bridge, { storageKeys: ['readonly'] });
+  assert.equal(await safeStorage.set('readonly', 'new'), 'session');
+  assert.equal(safeStorage.get('readonly'), 'new');
+  assert.equal(local.getItem('readonly'), null);
+  safeStorage.remove('readonly');
+  assert.equal(safeStorage.get('readonly'), null);
+});
+
 test('Playgama storage replaces localStorage once loaded: reads memory, writes and deletes through Bridge', async (t) => {
   const writes: string[] = [];
   const storage = {
@@ -334,8 +348,9 @@ test('Playgama storage replaces localStorage once loaded: reads memory, writes a
   assert.equal(safeStorage.get('gone'), null);
   assert.equal(safeStorage.get('legacy'), '{"legacy":true}');
 
-  safeStorage.set('save', '{"coins":6}');
-  safeStorage.set('flaky', 'x');
+  assert.equal(await safeStorage.set('save', '{"coins":6}'), 'saved');
+  assert.equal(await safeStorage.set('flaky', 'x'), 'session');
+  assert.equal(safeStorage.get('flaky'), 'x');
   safeStorage.remove('legacy');
   safeStorage.setSession('tab', '1');
   assert.equal(safeStorage.get('save'), '{"coins":6}');
