@@ -7,6 +7,7 @@ Zero-dependency commercial HTML5 web-game SDK shared across **iCodeWoodsGames** 
 - **`@icodewoods/web-game-kit/analytics`**: Privacy-safe per-portal analytics, persisted player opt-out, optional production-host allow-list and a local recent-error buffer. CrazyGames, itch.io and Game Jolt can use GameAnalytics; Y8, GamePix, GameDistribution, GameMonetize and Playgama send no third-party telemetry.
 - **`@icodewoods/web-game-kit/feedback`**: 7-language (`EN / 中文 / RU / ES / PT-BR / TH / VI`) diagnostic slips and feedback labels. Y8, GamePix, GameDistribution and ad portals are copy-only; itch.io, Game Jolt and GameMonetize allow GitHub/email feedback.
 - **`@icodewoods/web-game-kit/feedback-send`**: one-tap in-game notes (bug, idea or praise, up to 300 characters) sent as one cookie-free Umami event when the player presses Send. On for CrazyGames, itch.io and Game Jolt; off on Y8, GamePix, GameDistribution, GameMonetize, Playgama, Playhop and strict Poki.
+- **`@icodewoods/web-game-kit/play-clock`**: exact active seconds and minutes reached, handed to the game's own `track(event, data)`; no network code, no IDs, nothing stored.
 - **`web-game-pack` CLI**: SDK injection, portal-specific analytics, CrazyGames download/file limits and a fail-closed static URL audit for Y8, GamePix, GameDistribution and strict Poki builds.
 - **`@icodewoods/web-game-kit/layout-gate`**: the shared layout and regression gate (Studio HQ D-021) for Playwright: a screens × languages × sizes matrix runner, generic DOM checks, a canvas-label probe, a world-box hook, a ratcheting baseline and screenshot comparison.
 - **`web-game-stress` CLI**: Reusable muted, headless WebKit iPhone Safari / WeChat stress runner; install Playwright in the consuming game, not in this zero-runtime-dependency kit.
@@ -172,6 +173,32 @@ settingsCheckbox.onchange = () => analytics.setEnabled(settingsCheckbox.checked)
 ```
 
 Disabling persists per game, drops queued events and aborts in-flight GameAnalytics requests. Enabling starts a new session using the last `init()` parameters. Requests already received by the server cannot be recalled. If storage is blocked, the choice lasts for the current instance only. The local diagnostic error buffer remains usable while telemetry is off. Host matching is exact or `*.subdomain`; wildcard entries do not include the apex.
+
+## Play clock (`/play-clock`)
+
+```ts
+import { createPlayClock } from '@icodewoods/web-game-kit/play-clock';
+
+const clock = createPlayClock({
+  // The game adds its prefix. The page may be closing, so send with fetch(url, { method: 'POST', keepalive: true, ... }).
+  track: (event, data) => sendToUmami(`mygame_${event}`, data),
+  at: () => currentStep, // optional: 'title' | 'tutorial' | 'level1' | ...
+});
+```
+
+Create one per page load, at boot; it starts at once, or when a page opened in the background is first seen. It is also exported from the package root.
+
+| Event | Data | Sent |
+|---|---|---|
+| `play_min` | `{ m }` | `0` when the clock starts, then `1, 3, 5, 10, 20` when active time reaches it, each once |
+| `play_time` | `{ s }` or `{ s, at }` | whole active seconds since the last report: when the page hides (`visibilitychange`, `pagehide`) and at each minute mark above |
+
+- **Active time**: the page is visible and had input (pointer, key, touch or wheel) within the last 5 minutes of active time; the next input resumes it. A changed system time adds nothing. A gap of more than 5 s between two one-second ticks is taken as sleep and dropped whole.
+- **Sums**: `s` is a difference, so the sum over all events is the total and the average is that sum over the number of `m: 0`. Fractions carry over, and less than 5 s waits for the next report.
+- **Cap**: at most 10 `play_time` reports per page load on hide; those at minute marks don't count. After the cap, time waits for the next minute mark, so what is played after both the cap and the 20-minute mark is never reported.
+- **Where players stop**: `at` is read when a `play_time` is sent. A hidden page has not left, but **the last `play_time` of a visit marks where it stopped**. Return one value from a short fixed list, never free text or an ID.
+- **Transport**: the kit sends nothing itself. Without `keepalive` the last report is lost when the tab closes; quitting the browser or a crash loses the time since the last report either way.
+- **Where**: leave it out of builds that allow no external requests (Y8, GamePix, GameDistribution, Playgama), skip it for players who opted out, and name both events on the privacy page. `clock.stop()` ends it without a last report.
 
 ## In-game feedback form (`/feedback-send`)
 

@@ -27,6 +27,10 @@
       "types": "./dist/feedback-send.d.ts",
       "import": "./dist/feedback-send.js"
     },
+    "./play-clock": {
+      "types": "./dist/play-clock.d.ts",
+      "import": "./dist/play-clock.js"
+    },
     "./mobile-stress": "./bin/mobile-stress.mjs",
     "./layout-gate": "./bin/layout-gate.mjs"
   },
