@@ -270,10 +270,12 @@ declare global {
     }
 }
 export declare function detectLangFromCode(raw: string | null | undefined): KitLang;
+export type SaveOutcome = 'saved' | 'session' | 'failed';
 /** Safe storage wrapper with in-memory fallback for cookie-blocked portal iframes. */
 export declare const safeStorage: {
     get(key: string): string | null;
-    set(key: string, value: string): void;
+    /** Await the result for an outcome on every portal, including asynchronous Bridge storage. */
+    set(key: string, value: string): SaveOutcome | Promise<SaveOutcome>;
     remove(key: string): void;
     getSession(key: string): string | null;
     setSession(key: string, value: string): void;

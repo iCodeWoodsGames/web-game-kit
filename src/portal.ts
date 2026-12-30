@@ -276,35 +276,52 @@ function writeHost(call: Promise<unknown> | undefined): void {
   void Promise.resolve(call).catch(() => undefined);
 }
 
+export type SaveOutcome = 'saved' | 'session' | 'failed';
+
+function readStored(key: string): string | null {
+  try {
+    const cg = typeof window !== 'undefined' ? window.CrazyGames?.SDK?.data : undefined;
+    const v = cg?.getItem?.(key);
+    if (v !== null && v !== undefined) return v;
+  } catch {
+    // fall through
+  }
+  try {
+    if (typeof localStorage !== 'undefined') {
+      const v = localStorage.getItem(key);
+      if (v !== null) return v;
+    }
+  } catch {
+    // iframe privacy mode blocked localStorage
+  }
+  return null;
+}
+
+async function saveToHost(pg: PlaygamaStorage, key: string, value: string): Promise<SaveOutcome> {
+  try {
+    if (!pg.set) return 'session';
+    await pg.set(key, value);
+    return 'saved';
+  } catch {
+    return 'session';
+  }
+}
+
 /** Safe storage wrapper with in-memory fallback for cookie-blocked portal iframes. */
 export const safeStorage = {
   get(key: string): string | null {
-    if (host()) return memoryStore.get(key) ?? null;
-    try {
-      const cg = typeof window !== 'undefined' ? window.CrazyGames?.SDK?.data : undefined;
-      const v = cg?.getItem?.(key);
-      if (v !== null && v !== undefined) return v;
-    } catch {
-      // fall through
-    }
-    try {
-      if (typeof localStorage !== 'undefined') {
-        const v = localStorage.getItem(key);
-        if (v !== null) return v;
-      }
-    } catch {
-      // iframe privacy mode blocked localStorage
+    if (!host()) {
+      const stored = readStored(key);
+      if (stored !== null) return stored;
     }
     return memoryStore.get(key) ?? null;
   },
 
-  set(key: string, value: string): void {
+  /** Await the result for an outcome on every portal, including asynchronous Bridge storage. */
+  set(key: string, value: string): SaveOutcome | Promise<SaveOutcome> {
     memoryStore.set(key, value);
     const pg = host();
-    if (pg) {
-      writeHost(pg.set?.(key, value));
-      return;
-    }
+    if (pg) return saveToHost(pg, key, value);
     try {
       window.CrazyGames?.SDK?.data?.setItem?.(key, value);
     } catch {
@@ -317,6 +334,11 @@ export const safeStorage = {
     } catch {
       // ignore
     }
+
+    // Read in the same order as get(): an older cloud value can mask a successful local write.
+    const stored = readStored(key);
+    if (stored === null) return 'session';
+    return stored === value ? 'saved' : 'failed';
   },
 
   remove(key: string): void {

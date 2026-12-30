@@ -76,6 +76,18 @@ const portal = createPortalBridge({
 const portalLang = await portal.init(); // 'tr' | 'uk' | 'en' | null
 ```
 
+### Checking a save
+
+Use `const outcome = await safeStorage.set(key, value)` before displaying a save confirmation.
+Standalone and CrazyGames writes return immediately. When Playgama Bridge storage is active,
+awaiting its result waits for the write and does not fall back to localStorage.
+
+- `saved`: the value reads back from the preferred backing store, or Bridge acknowledged the write.
+- `session`: only the in-memory copy is available, for example when storage is blocked or Bridge rejects the write.
+- `failed`: an older value still takes precedence on read, for example after a quota error.
+
+A Bridge write that never answers leaves the promise pending, so put a time limit on the wait. Callers that do not display a confirmation can still ignore the return value.
+
 ## Portal Packaging CLI (`web-game-pack`)
 
 Add to your game's `package.json`:
