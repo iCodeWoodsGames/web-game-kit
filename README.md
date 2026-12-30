@@ -5,7 +5,7 @@ Zero-dependency commercial HTML5 web-game SDK shared across **iCodeWoodsGames** 
 ## Features
 - **`@icodewoods/web-game-kit/portal`**: **CrazyGames SDK v3**, **Y8 minimal SDK v2**, **GamePix SDK v3**, **GameDistribution**, **GameMonetize** and **Playgama Bridge v2** (opt-in), ad-free **itch.io / Game Jolt**, iframe-safe storage and outbound-link gates. Async SDK loading is bounded by the init timeout. CrazyGames, Y8, GameDistribution, GameMonetize and Playgama pace ads themselves; skipped Y8 breaks never pause the game and only `adViewed` can grant a reward.
 - **`@icodewoods/web-game-kit/analytics`**: Privacy-safe per-portal analytics, persisted player opt-out, optional production-host allow-list and a local recent-error buffer. CrazyGames, itch.io and Game Jolt can use GameAnalytics; Y8, GamePix, GameDistribution, GameMonetize and Playgama send no third-party telemetry.
-- **`@icodewoods/web-game-kit/feedback`**: 5-language (`EN / 中文 / RU / ES / PT-BR`) diagnostic slips. Y8, GamePix, GameDistribution and ad portals are copy-only; itch.io, Game Jolt and GameMonetize allow GitHub/email feedback.
+- **`@icodewoods/web-game-kit/feedback`**: 7-language (`EN / 中文 / RU / ES / PT-BR / TH / VI`) diagnostic slips and feedback labels. Y8, GamePix, GameDistribution and ad portals are copy-only; itch.io, Game Jolt and GameMonetize allow GitHub/email feedback.
 - **`@icodewoods/web-game-kit/feedback-send`**: one-tap in-game notes (bug, idea or praise, up to 300 characters) sent as one cookie-free Umami event when the player presses Send. On for CrazyGames, itch.io and Game Jolt; off on Y8, GamePix, GameDistribution, GameMonetize, Playgama, Playhop and strict Poki.
 - **`web-game-pack` CLI**: SDK injection, portal-specific analytics, CrazyGames download/file limits and a fail-closed static URL audit for Y8, GamePix, GameDistribution and strict Poki builds.
 - **`@icodewoods/web-game-kit/layout-gate`**: the shared layout and regression gate (Studio HQ D-021) for Playwright: a screens × languages × sizes matrix runner, generic DOM checks, a canvas-label probe, a world-box hook, a ratcheting baseline and screenshot comparison.
@@ -174,6 +174,8 @@ settingsCheckbox.onchange = () => analytics.setEnabled(settingsCheckbox.checked)
 Disabling persists per game, drops queued events and aborts in-flight GameAnalytics requests. Enabling starts a new session using the last `init()` parameters. Requests already received by the server cannot be recalled. If storage is blocked, the choice lasts for the current instance only. The local diagnostic error buffer remains usable while telemetry is off. Host matching is exact or `*.subdomain`; wildcard entries do not include the apex.
 
 ## In-game feedback form (`/feedback-send`)
+
+Both feedback tables accept `FeedbackLang` (`en`, `zh`, `ru`, `es`, `pt`, `th`, `vi`), with English fallback for unsupported codes. This does not change portal language detection (`KitLang`).
 
 The kit draws no dialog; add a short form to the game's own 🐞 dialog, under the diagnostic slip:
 

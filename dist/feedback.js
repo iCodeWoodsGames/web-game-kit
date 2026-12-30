@@ -96,9 +96,47 @@ export const FEEDBACK_STRINGS = {
         lblErrors: 'Erros recentes',
         none: 'Nenhum',
     },
+    th: {
+        btn: 'ความคิดเห็น',
+        title: 'ความคิดเห็นและข้อมูลวินิจฉัย',
+        leadWithLinks: 'คัดลอกข้อมูลวินิจฉัยที่ปลอดภัย หรือรายงานข้อผิดพลาด / เสนอไอเดีย:',
+        leadNoLinks: 'คัดลอกข้อมูลวินิจฉัยนี้ไปวางในความคิดเห็นที่หน้าเกม เพื่อรายงานข้อผิดพลาดหรือเสนอไอเดีย:',
+        privacyNote: 'ไม่มีข้อมูลส่วนบุคคล ไม่รวมข้อมูลบันทึกเกม บัญชี อีเมล หรือที่อยู่ IP',
+        copyBtn: 'คัดลอกข้อมูลวินิจฉัย',
+        copied: 'คัดลอกแล้ว!',
+        githubBugBtn: 'รายงานข้อผิดพลาด (GitHub) ↗',
+        githubIdeaBtn: 'เสนอไอเดีย ↗',
+        emailBtn: 'ส่งอีเมลถึงเรา',
+        closeBtn: 'ปิด',
+        lblGame: 'เกม',
+        lblPortal: 'แพลตฟอร์ม',
+        lblEnv: 'เบราว์เซอร์ / หน้าจอ',
+        lblState: 'ความคืบหน้า',
+        lblErrors: 'ข้อผิดพลาดล่าสุด',
+        none: 'ไม่มี',
+    },
+    vi: {
+        btn: 'Góp ý',
+        title: 'Góp ý và thông tin chẩn đoán',
+        leadWithLinks: 'Sao chép thông tin chẩn đoán an toàn hoặc báo lỗi / đề xuất ý tưởng:',
+        leadNoLinks: 'Sao chép thông tin chẩn đoán và dán vào bình luận trên trang trò chơi để báo lỗi hoặc góp ý:',
+        privacyNote: 'Không chứa dữ liệu cá nhân, bản lưu trò chơi, tài khoản, email hay địa chỉ IP.',
+        copyBtn: 'Sao chép thông tin',
+        copied: 'Đã sao chép!',
+        githubBugBtn: 'Báo lỗi (GitHub) ↗',
+        githubIdeaBtn: 'Đề xuất ý tưởng ↗',
+        emailBtn: 'Gửi email',
+        closeBtn: 'Đóng',
+        lblGame: 'Trò chơi',
+        lblPortal: 'Nền tảng',
+        lblEnv: 'Trình duyệt / Màn hình',
+        lblState: 'Tiến độ',
+        lblErrors: 'Lỗi gần đây',
+        none: 'Không có',
+    },
 };
 export function getFeedbackStrings(lang) {
-    return FEEDBACK_STRINGS[lang] ?? FEEDBACK_STRINGS.en;
+    return Object.prototype.hasOwnProperty.call(FEEDBACK_STRINGS, lang) ? FEEDBACK_STRINGS[lang] : FEEDBACK_STRINGS.en;
 }
 export const FEEDBACK_FORM_STRINGS = {
     en: {
@@ -176,9 +214,39 @@ export const FEEDBACK_FORM_STRINGS = {
         cooldown: 'Aguarde um minuto para enviar de novo.',
         sessionLimit: 'Limite de mensagens desta sessão atingido.',
     },
+    th: {
+        formLead: 'หรือส่งข้อความสั้น ๆ ถึงเราที่นี่:',
+        kindBug: 'ข้อผิดพลาด',
+        kindIdea: 'ไอเดีย',
+        kindPraise: 'คำชม',
+        placeholder: 'เกิดอะไรขึ้น หรืออยากให้เพิ่มอะไร?',
+        noPersonalData: 'ไม่ใส่ชื่อ อีเมล หรือข้อมูลส่วนบุคคลอื่น ส่งเมื่อกดส่งเท่านั้น',
+        sendBtn: 'ส่ง',
+        sending: 'กำลังส่ง…',
+        sent: 'ขอบคุณ! เราอ่านข้อความทุกข้อความ',
+        failed: 'ส่งไม่สำเร็จ กรุณาคัดลอกข้อมูลวินิจฉัยแทน',
+        empty: 'พิมพ์ข้อความก่อน',
+        cooldown: 'กรุณารอหนึ่งนาทีก่อนส่งอีกครั้ง',
+        sessionLimit: 'ส่งข้อความครบจำนวนที่กำหนดในรอบนี้แล้ว',
+    },
+    vi: {
+        formLead: 'Hoặc gửi lời nhắn ngắn cho chúng tôi tại đây:',
+        kindBug: 'Báo lỗi',
+        kindIdea: 'Ý tưởng',
+        kindPraise: 'Khen ngợi',
+        placeholder: 'Có chuyện gì xảy ra, hay bạn muốn thêm điều gì?',
+        noPersonalData: 'Không ghi tên, email hay dữ liệu cá nhân khác. Chỉ gửi khi bạn bấm Gửi.',
+        sendBtn: 'Gửi',
+        sending: 'Đang gửi…',
+        sent: 'Cảm ơn! Chúng tôi đọc mọi tin nhắn.',
+        failed: 'Không gửi được. Vui lòng sao chép thông tin chẩn đoán.',
+        empty: 'Hãy nhập lời nhắn trước.',
+        cooldown: 'Vui lòng đợi một phút trước khi gửi lại.',
+        sessionLimit: 'Đã đạt giới hạn tin nhắn của phiên này.',
+    },
 };
 export function getFeedbackFormStrings(lang) {
-    return FEEDBACK_FORM_STRINGS[lang] ?? FEEDBACK_FORM_STRINGS.en;
+    return Object.prototype.hasOwnProperty.call(FEEDBACK_FORM_STRINGS, lang) ? FEEDBACK_FORM_STRINGS[lang] : FEEDBACK_FORM_STRINGS.en;
 }
 /** Strictly disables outbound links on Y8, GamePix, GameDistribution and other ad portals; GameMonetize allows them. */
 export function supportsExternalLinks(target, provider) {

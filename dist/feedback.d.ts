@@ -1,6 +1,8 @@
 import type { KitLang, PortalProvider, PortalTarget } from './portal.js';
 export declare const DEFAULT_FEEDBACK_REPO = "https://github.com/iCodeWoodsGames/feedback";
 export declare const DEFAULT_FEEDBACK_EMAIL = "icodewoods@gmail.com";
+/** Feedback UI languages are independent of the portal SDK's supported languages. */
+export type FeedbackLang = KitLang | 'th' | 'vi';
 export interface FeedbackStrings {
     btn: string;
     title: string;
@@ -20,7 +22,7 @@ export interface FeedbackStrings {
     lblErrors: string;
     none: string;
 }
-export declare const FEEDBACK_STRINGS: Record<KitLang, FeedbackStrings>;
+export declare const FEEDBACK_STRINGS: Record<FeedbackLang, FeedbackStrings>;
 export declare function getFeedbackStrings(lang: string): FeedbackStrings;
 /** Labels for the in-game "type and Send" form (`@icodewoods/web-game-kit/feedback-send`). */
 export interface FeedbackFormStrings {
@@ -38,7 +40,7 @@ export interface FeedbackFormStrings {
     cooldown: string;
     sessionLimit: string;
 }
-export declare const FEEDBACK_FORM_STRINGS: Record<KitLang, FeedbackFormStrings>;
+export declare const FEEDBACK_FORM_STRINGS: Record<FeedbackLang, FeedbackFormStrings>;
 export declare function getFeedbackFormStrings(lang: string): FeedbackFormStrings;
 /** Strictly disables outbound links on Y8, GamePix, GameDistribution and other ad portals; GameMonetize allows them. */
 export declare function supportsExternalLinks(target: PortalTarget, provider: PortalProvider): boolean;
