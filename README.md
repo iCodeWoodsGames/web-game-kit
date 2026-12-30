@@ -18,7 +18,7 @@ Poki and Playhop adapters remain available for compatibility, but are **not defa
 ## Install in a Game Repo ($0 via GitHub Tag)
 
 ```bash
-npm install github:iCodeWoodsGames/web-game-kit#v1.13.0
+npm install github:iCodeWoodsGames/web-game-kit#v1.14.0
 ```
 
 ## Quickstart
@@ -232,6 +232,10 @@ if (sender.enabled) {
 - **Privacy text**: say that a typed message is sent only when the player presses Send, and name Umami.
 - **Y8 and GamePix**: the module holds the Umami URL, so keep it out of the sanitized `dist-y8` build (it is not exported from the package root).
 - **Reading**: agents read each message at $0 through the Umami share link: `GET /api/websites/<id>/events`, then `GET /api/websites/<id>/event-data/<eventId>`. Anyone with the share link can read them, which is why the form asks for no personal data.
+
+## Upgrade from v1.13.0
+
+Install the v1.14.0 tag. New opt-in `createPlayClock({ track, at })` (also `/play-clock`) counts active play seconds for the game's own stats (#25, see Play clock above); nothing is sent unless a game passes its own `track`, and it stays out of the Y8, GamePix, GameDistribution and Playgama builds. The feedback dialog now has Vietnamese and Thai (#21), so a game with its own copy of those strings can drop it. The layout gate compares only the visible part of controls inside a scroller for `overlap` (#26); re-run it with `--update-baseline` if the baseline recorded such false hits.
 
 ## Upgrade from v1.12.0
 
