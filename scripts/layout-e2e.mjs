@@ -43,6 +43,8 @@ try {
   expect('text-overflow', /data-action="spill"/);
   expect('offscreen', /data-action="off"/);
   expect('overlap', /data-action="a".*data-action="b"/);
+  expect('overlap', /data-action="over".*data-id="hit"|data-id="hit".*data-action="over"/);
+  assert.ok(!found.some((v) => /data-action="below"|data-id="cut"/.test(v.selector)), 'a control cut off by its scroller does not overlap the row below it (#26)');
   expect('covered', /data-action="under"/);
   expect('tap-small', /data-action="tiny"/);
   expect('text-small', /data-id="small"/);

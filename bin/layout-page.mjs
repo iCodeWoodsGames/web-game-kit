@@ -172,7 +172,8 @@ export function collectLayoutViolations(opts) {
       out.push({ check: 'covered', selector: describe(el), detail: `"${snippet(el)}" covered at its centre by ${hit ? describe(hit) : 'nothing'}` });
       continue;
     }
-    tappable.push({ el, r });
+    // The part a scroller hides is neither drawn nor tappable, so only the visible box can overlap (#26).
+    tappable.push({ el, r: vis });
     if (touch) {
       const after = getComputedStyle(el, '::after');
       // Layout size, not the transformed box: entrance animations scale buttons for a few frames.
