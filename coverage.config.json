@@ -8,7 +8,7 @@
   ],
   "exclude": [
     {
-      "glob": "bin/layout-page.mjs",
+      "glob": "bin/layout-page*.mjs",
       "why": "in-page layout checks serialised by Playwright; need a real DOM, covered by scripts/layout-e2e.mjs in CI's layout-e2e job"
     }
   ],

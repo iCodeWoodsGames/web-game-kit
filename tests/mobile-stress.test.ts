@@ -28,6 +28,7 @@ function harness(t: TestContext) {
     navigations: [] as any[],
     rotations: [] as any[],
     taps: [] as any[],
+    timeouts: [] as number[],
     scenarios: [] as any[],
     counts: { ...ZERO },
     faults: {} as Record<string, unknown>,
@@ -44,6 +45,7 @@ function harness(t: TestContext) {
     if (Object.hasOwn(state.faults, name)) throw state.faults[name];
   }
   stubGlobals(t, {
+    requestAnimationFrame: (callback: () => void) => setImmediate(callback),
     document: {
       querySelectorAll(selector: string) {
         const key = ({ '*': 'dom', img: 'images', canvas: 'canvases', [state.selector]: 'toasts' } as const)[selector];
@@ -69,7 +71,7 @@ function harness(t: TestContext) {
       step('newContext');
       const context = {
         options,
-        setDefaultTimeout(value: number) { assert.equal(value, 15_000); step('timeout'); },
+        setDefaultTimeout(value: number) { state.timeouts.push(value); step('timeout'); },
         async route(pattern: string, handler: Listener) {
           assert.equal(pattern, '**/*');
           state.routes.push(handler);
@@ -111,6 +113,7 @@ test('mobile stress defaults run three gameplay loops in both orientations for i
   assert.equal(report.passed, true);
   assert.equal(report.loops, 3);
   assert.equal(report.taps, 100);
+  assert.equal('drawing' in report, false);
   assert.equal(report.url, 'http://127.0.0.1:4173/game?lang=en&e2e=1#play');
   assert.deepEqual(report.limits, { dom: 2000, images: 100, canvases: 8, toasts: 3 });
   assert.deepEqual(report.errors, []);
@@ -282,6 +285,7 @@ test('input validation rejects invalid options before attempting any browser lau
     [{ loops: 0 }, /loops must/], [{ loops: 1.5 }, /loops must/],
     [{ loops: NaN }, /loops must/], [{ loops: Number.MAX_SAFE_INTEGER + 1 }, /loops must/],
     [{ taps: 1 }, /taps must/], [{ taps: '100' }, /taps must/],
+    [{ timeout: 0 }, /timeout must/], [{ timeout: '60000' }, /timeout must/],
     [{ limits: null }, /limits must/], [{ limits: [] }, /limits must/],
     [{ limits: 1 }, /limits must/], [{ limits: { typo: 5 } }, /Unknown limit/],
     [{ limits: { dom: -1 } }, /limits.dom must/],
@@ -367,6 +371,31 @@ test('launch, setup, navigation, scenario, rotation and sampling failures always
     if (stage !== 'launch') assert.equal(state.events.at(-1), 'browser.close');
     if (!['launch', 'newContext'].includes(stage)) assert.ok(state.events.includes('context.close'));
   }
+});
+
+test('a slow target passes and a frozen page fails, each named by whether the page still draws (#28)', async (t) => {
+  const { run, state, page } = harness(t);
+  const slowTarget = async () => {
+    const limit = state.timeouts.at(-1)!;
+    if (limit < 20_000) throw new Error(`Timeout ${limit}ms exceeded`);
+  };
+  assert.equal((await run({ scenario: slowTarget })).timeout, 60_000);
+  assert.deepEqual(state.timeouts, [60_000, 60_000]);
+  const slow = await failure(run({ scenario: slowTarget, timeout: 15_000 }), /^Mobile stress failed: Timeout 15000ms exceeded \(the page still draws\)$/);
+  assert.equal(slow.report.drawing, true);
+
+  const answer = page.evaluate;
+  page.evaluate = () => new Promise(() => {});
+  const frozen = await failure(run({ timeout: 20 }), /load count did not finish within 20 ms \(the page draws no frames\)/);
+  assert.equal(frozen.report.drawing, false);
+  assert.equal(state.events.at(-1), 'browser.close');
+  page.evaluate = async (fn, arg) => { if (!arg) throw new Error('Target crashed'); return answer(fn, arg); };
+  const crashed = await failure(run({ scenario: async () => { throw new Error('gone'); } }), /^Mobile stress failed: gone$/);
+  assert.equal(crashed.report.drawing, null);
+  page.evaluate = answer;
+  page.touchscreen.tap = () => new Promise(() => {});
+  // Every step before the tap must fit in the limit too, also on a machine at full load.
+  await failure(run({ timeout: 2_000 }), /tap did not finish within 2000 ms \(the page still draws\)/);
 });
 
 test('scenario and BOTH cleanup failures are retained instead of swallowing or replacing the original failure', async (t) => {
