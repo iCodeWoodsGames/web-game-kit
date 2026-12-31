@@ -1,4 +1,6 @@
 import type { PlatformAnalytics } from './analytics.js';
+import type { MergeLateSave } from './late-save.js';
+export type { LateSave, MergeLateSave, SaveValues } from './late-save.js';
 export type PortalProvider = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'playgama' | 'standalone';
 export type PortalTarget = 'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'playgama' | 'gamejolt' | 'itch' | 'dev';
 export type KitLang = 'en' | 'zh' | 'ru' | 'es' | 'pt';
@@ -186,7 +188,7 @@ interface PlaygamaEvents {
 /** Playgama Bridge storage; `get` answers one value per key, `null` for a missing key. */
 interface PlaygamaStorage {
     get?: (keys: string[], tryParseJson?: boolean) => Promise<unknown>;
-    set?: (key: string, value: string) => Promise<unknown>;
+    set?: (key: string | string[], value: string | string[]) => Promise<unknown>;
     delete?: (key: string) => Promise<unknown>;
 }
 /**
@@ -347,6 +349,12 @@ export interface PortalBridgeOptions<TIap extends string = string, TLang extends
      */
     storageKeys?: readonly string[];
     /**
+     * Playgama: adds a session that began before the player's save loaded to that save (#31). Without it such a session
+     * is saved to localStorage and lost for signed-in players. Also called during `init()` for a session of an earlier
+     * visit. If it throws, nothing is merged and the session is kept for the next visit.
+     */
+    mergeLateSave?: MergeLateSave;
+    /**
      * Playgama: id of the permanent "remove ads" product in the `payments` list of `playgama-bridge-config.json`
      * (default: `'remove_ads'`). Its price is set in each platform's console.
      */
@@ -413,6 +421,7 @@ export declare class PortalBridge<TIap extends string = string, TLang extends st
     private readonly y8Config?;
     private readonly y8Accounts;
     private readonly storageKeys;
+    private readonly mergeLateSave?;
     private readonly removeAdsProductId;
     private readonly customLang?;
     constructor(opts?: PortalBridgeOptions<TIap, TLang>);
@@ -474,9 +483,16 @@ export declare class PortalBridge<TIap extends string = string, TLang extends st
      * Initializes Playgama Bridge before the game boots, then loads `storageKeys` in one call. Bridge storage replaces
      * localStorage only after that load succeeded, so a failed load never overwrites the player's cloud save.
      * A Bridge slower than `timeoutMs` boots the game standalone and attaches when `initialize()` resolves: ads, pause,
-     * audio and lifecycle messages then reach it, but the session keeps localStorage (no storage swap mid-session).
+     * audio and lifecycle messages then reach it. The save follows only with `mergeLateSave`; without it the session
+     * keeps localStorage (no storage swap mid-session).
      */
     private attachPlaygama;
+    /** The player's save, or null when Bridge fails to read it: nothing may be written over it then. */
+    private readPlaygamaSave;
+    /** Keeps this session's saves apart until the player's own save has loaded (#31). */
+    private startLateSession;
+    /** Switches `safeStorage` to Bridge storage, first adding late sessions the player's save does not contain. */
+    private usePlaygamaSave;
     /** Catches a late Bridge up on what the game already reported: `game_ready` and an open level. */
     private attachLatePlaygama;
     private bindPlaygama;
@@ -585,4 +601,3 @@ export declare class PortalBridge<TIap extends string = string, TLang extends st
     submitLeaderboardScore(score: number): void;
 }
 export declare function createPortalBridge<TIap extends string = string, TLang extends string = KitLang>(opts?: PortalBridgeOptions<TIap, TLang>): PortalBridge<TIap, TLang>;
-export {};

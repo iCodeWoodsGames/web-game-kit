@@ -12,7 +12,6 @@ import path from 'node:path';
 const root = path.resolve(import.meta.dirname, '..');
 const from = process.env.PLAYWRIGHT_FROM ?? root;
 const { chromium } = createRequire(path.join(path.resolve(from), 'package.json'))('playwright');
-const portalJs = readFileSync(path.join(root, 'dist', 'portal.js'));
 
 const gameHtml = `<!doctype html><meta charset="utf-8"><body><script type="module">
 import { PortalBridge } from './portal.js';
@@ -30,9 +29,9 @@ function serve(handler) {
 }
 
 const game = await serve((req, res) => {
-  const js = req.url.startsWith('/portal.js');
+  const js = /^\/([\w-]+\.js)/.exec(req.url)?.[1];
   res.writeHead(200, { 'Content-Type': js ? 'text/javascript' : 'text/html; charset=utf-8' });
-  res.end(js ? portalJs : gameHtml);
+  res.end(js ? readFileSync(path.join(root, 'dist', js)) : gameHtml);
 });
 const gameOrigin = `http://127.0.0.1:${game.address().port}`;
 const host = await serve((req, res) => {

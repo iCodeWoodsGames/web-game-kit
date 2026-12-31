@@ -1,4 +1,8 @@
 import type { PlatformAnalytics } from './analytics.js';
+import { LATE_ID_KEY, LateSessions } from './late-save.js';
+import type { MergeLateSave, SaveValues } from './late-save.js';
+
+export type { LateSave, MergeLateSave, SaveValues } from './late-save.js';
 
 export type PortalProvider =
   'crazygames' | 'playhop' | 'poki' | 'y8' | 'gamepix' | 'gamedistribution' | 'gamemonetize' | 'playgama' | 'standalone';
@@ -173,7 +177,7 @@ interface PlaygamaEvents {
 /** Playgama Bridge storage; `get` answers one value per key, `null` for a missing key. */
 interface PlaygamaStorage {
   get?: (keys: string[], tryParseJson?: boolean) => Promise<unknown>;
-  set?: (key: string, value: string) => Promise<unknown>;
+  set?: (key: string | string[], value: string | string[]) => Promise<unknown>;
   delete?: (key: string) => Promise<unknown>;
 }
 
@@ -267,13 +271,38 @@ const memoryStore = new Map<string, string>();
 const memorySession = new Map<string, string>();
 /** Set once Playgama storage loaded on `win`: Playgama allows saves only through Bridge storage, never localStorage. */
 let hostStorage: { storage: PlaygamaStorage; win: unknown } | null = null;
+/** Late sessions on `win`: with a host, merged but not yet stored there; without one, the session being played (#31). */
+let lateSessions: { sessions: LateSessions; win: unknown } | null = null;
 
 function host(): PlaygamaStorage | null {
   return hostStorage && hostStorage.win === globalThis.window ? hostStorage.storage : null;
 }
 
+function late(): LateSessions | null {
+  return lateSessions && lateSessions.win === globalThis.window ? lateSessions.sessions : null;
+}
+
+/** The late session that keeps `key` while the player's own save has not loaded. */
+function lateKeeper(key: string): LateSessions | null {
+  const sessions = late();
+  return !host() && sessions?.has(key) ? sessions : null;
+}
+
+function remember(values: SaveValues): void {
+  for (const [key, value] of Object.entries(values)) {
+    if (value === null) memoryStore.delete(key);
+    else memoryStore.set(key, value);
+  }
+}
+
 function writeHost(call: Promise<unknown> | undefined): void {
   void Promise.resolve(call).catch(() => undefined);
+}
+
+interface PlaygamaSave {
+  values: SaveValues;
+  /** The last late session these values contain. */
+  lateId: string | null;
 }
 
 export type SaveOutcome = 'saved' | 'session' | 'failed';
@@ -297,10 +326,22 @@ function readStored(key: string): string | null {
   return null;
 }
 
-async function saveToHost(pg: PlaygamaStorage, key: string, value: string): Promise<SaveOutcome> {
+async function saveToHost(pg: PlaygamaStorage, values: SaveValues): Promise<SaveOutcome> {
   try {
     if (!pg.set) return 'session';
-    await pg.set(key, value);
+    const sessions = late();
+    // Until a merged save is stored, every write carries all of it and its id: a part without the id would be merged again.
+    const all: SaveValues = sessions?.lastId
+      ? { ...values, ...Object.fromEntries(sessions.keys.map((key) => [key, memoryStore.get(key) ?? null])), [LATE_ID_KEY]: sessions.lastId }
+      : values;
+    const kept = Object.entries(all).filter((entry): entry is [string, string] => entry[1] !== null);
+    if (kept.length === 1) await pg.set(...kept[0]!);
+    else if (kept.length > 1) await pg.set(kept.map(([key]) => key), kept.map(([, value]) => value));
+    for (const key of Object.keys(all)) if (all[key] === null) writeHost(pg.delete?.(key));
+    if (sessions && sessions === late()) {
+      sessions.clear();
+      lateSessions = null;
+    }
     return 'saved';
   } catch {
     return 'session';
@@ -310,7 +351,7 @@ async function saveToHost(pg: PlaygamaStorage, key: string, value: string): Prom
 /** Safe storage wrapper with in-memory fallback for cookie-blocked portal iframes. */
 export const safeStorage = {
   get(key: string): string | null {
-    if (!host()) {
+    if (!host() && !lateKeeper(key)) {
       const stored = readStored(key);
       if (stored !== null) return stored;
     }
@@ -321,7 +362,9 @@ export const safeStorage = {
   set(key: string, value: string): SaveOutcome | Promise<SaveOutcome> {
     memoryStore.set(key, value);
     const pg = host();
-    if (pg) return saveToHost(pg, key, value);
+    if (pg) return saveToHost(pg, { [key]: value });
+    const keeper = lateKeeper(key);
+    if (keeper) return keeper.record(key, value);
     try {
       window.CrazyGames?.SDK?.data?.setItem?.(key, value);
     } catch {
@@ -346,6 +389,11 @@ export const safeStorage = {
     const pg = host();
     if (pg) {
       writeHost(pg.delete?.(key));
+      return;
+    }
+    const keeper = lateKeeper(key);
+    if (keeper) {
+      keeper.record(key, null);
       return;
     }
     try {
@@ -455,6 +503,12 @@ export interface PortalBridgeOptions<TIap extends string = string, TLang extends
    * boots; from then on `safeStorage` reads memory and writes only to Bridge storage.
    */
   storageKeys?: readonly string[];
+  /**
+   * Playgama: adds a session that began before the player's save loaded to that save (#31). Without it such a session
+   * is saved to localStorage and lost for signed-in players. Also called during `init()` for a session of an earlier
+   * visit. If it throws, nothing is merged and the session is kept for the next visit.
+   */
+  mergeLateSave?: MergeLateSave;
   /**
    * Playgama: id of the permanent "remove ads" product in the `payments` list of `playgama-bridge-config.json`
    * (default: `'remove_ads'`). Its price is set in each platform's console.
@@ -592,6 +646,7 @@ export class PortalBridge<TIap extends string = string, TLang extends string = K
   private readonly y8Config?: Y8Config;
   private readonly y8Accounts: boolean;
   private readonly storageKeys: readonly string[];
+  private readonly mergeLateSave?: MergeLateSave;
   private readonly removeAdsProductId: string;
   private readonly customLang?: (raw: string) => TLang | null;
 
@@ -609,6 +664,7 @@ export class PortalBridge<TIap extends string = string, TLang extends string = K
     this.y8Config = opts.y8;
     this.y8Accounts = opts.y8Accounts ?? false;
     this.storageKeys = opts.storageKeys ?? [];
+    this.mergeLateSave = opts.mergeLateSave;
     this.customLang = opts.detectLang;
     this.removeAdsProductId = opts.removeAdsProductId ?? 'remove_ads';
   }
@@ -861,6 +917,8 @@ export class PortalBridge<TIap extends string = string, TLang extends string = K
       this.provider = 'standalone';
       this.sdkReady = false;
     }
+    // Bridge missing, failed or without storage; attachPlaygama covers the slow ones.
+    if (this.getTarget() === 'playgama') this.startLateSession();
 
     return detectedLang;
   }
@@ -869,7 +927,8 @@ export class PortalBridge<TIap extends string = string, TLang extends string = K
    * Initializes Playgama Bridge before the game boots, then loads `storageKeys` in one call. Bridge storage replaces
    * localStorage only after that load succeeded, so a failed load never overwrites the player's cloud save.
    * A Bridge slower than `timeoutMs` boots the game standalone and attaches when `initialize()` resolves: ads, pause,
-   * audio and lifecycle messages then reach it, but the session keeps localStorage (no storage swap mid-session).
+   * audio and lifecycle messages then reach it. The save follows only with `mergeLateSave`; without it the session
+   * keeps localStorage (no storage swap mid-session).
    */
   private async attachPlaygama(pg: PlaygamaBridgeSDK, timeoutMs: number): Promise<TLang | null> {
     const started = Date.now();
@@ -879,6 +938,7 @@ export class PortalBridge<TIap extends string = string, TLang extends string = K
     if (!ready) throw new Error('Playgama Bridge initialization failed');
     if (ready === 'late') {
       this.analytics?.trackError('runtime', `Playgama Bridge not ready after ${timeoutMs}ms; started standalone`, 'portal');
+      this.startLateSession();
       void initialized.then((ok) => {
         if (ok) this.attachLatePlaygama(pg, clock);
       });
@@ -886,23 +946,73 @@ export class PortalBridge<TIap extends string = string, TLang extends string = K
     }
     this.bindPlaygama(pg, clock, false);
     if (this.storageKeys.length > 0 && pg.storage?.get) {
-      const keys = [...this.storageKeys];
       const remaining = Math.max(0, timeoutMs - (Date.now() - started));
-      const values = await withTimeout<unknown>(pg.storage.get(keys, false), undefined, remaining);
-      if (Array.isArray(values)) {
-        keys.forEach((key, i) => {
-          const value = values[i];
-          if (value === null || value === undefined) memoryStore.delete(key);
-          else memoryStore.set(key, typeof value === 'string' ? value : JSON.stringify(value));
-        });
-        hostStorage = { storage: pg.storage, win: window };
+      const answer = this.readPlaygamaSave(pg);
+      const save = await withTimeout<PlaygamaSave | null | 'late'>(answer, 'late', remaining);
+      if (save && save !== 'late') {
+        this.usePlaygamaSave(pg, save, false);
       } else {
         this.analytics?.trackError('runtime', 'Playgama storage did not load; saving to localStorage', 'portal');
+        this.startLateSession();
+        if (save === 'late' && this.mergeLateSave) void answer.then((late) => this.usePlaygamaSave(pg, late, true));
       }
     }
     // Owned remove-ads is known before the first screen when Bridge answers in time; later answers still apply.
     await withTimeout(this.pgRestore, false, Math.max(0, timeoutMs - (Date.now() - started)));
     return this.portalLang(pg.platform?.language);
+  }
+
+  /** The player's save, or null when Bridge fails to read it: nothing may be written over it then. */
+  private async readPlaygamaSave(pg: PlaygamaBridgeSDK): Promise<PlaygamaSave | null> {
+    const keys = this.mergeLateSave ? [...this.storageKeys, LATE_ID_KEY] : [...this.storageKeys];
+    try {
+      const answer = await pg.storage!.get!(keys, false);
+      if (!Array.isArray(answer)) return null;
+      const text = answer.map((value) => (value === null || value === undefined || typeof value === 'string' ? value ?? null : JSON.stringify(value)));
+      return {
+        values: Object.fromEntries(this.storageKeys.map((key, i) => [key, text[i] ?? null])),
+        lateId: text[this.storageKeys.length] ?? null,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  /** Keeps this session's saves apart until the player's own save has loaded (#31). */
+  private startLateSession(): void {
+    if (!this.mergeLateSave || this.storageKeys.length === 0 || host() || late()) return;
+    const sessions = new LateSessions(this.storageKeys, this.mergeLateSave);
+    remember(sessions.start);
+    lateSessions = { sessions, win: window };
+  }
+
+  /** Switches `safeStorage` to Bridge storage, first adding late sessions the player's save does not contain. */
+  private usePlaygamaSave(pg: PlaygamaBridgeSDK, save: PlaygamaSave | null, running: boolean): void {
+    const sessions = running ? late() : this.mergeLateSave ? new LateSessions(this.storageKeys, this.mergeLateSave) : null;
+    if (!save || (running && !sessions)) return;
+    let values = save.values;
+    let merged = false;
+    try {
+      if (sessions) {
+        values = sessions.addTo(save.values, save.lateId, running);
+        merged = true;
+      }
+    } catch (error) {
+      this.analytics?.trackError('runtime', `Playgama late save not merged: ${String(error)}`, 'portal');
+      if (running) return;
+    }
+    remember(values);
+    hostStorage = { storage: pg.storage!, win: window };
+    lateSessions = null;
+    if (!sessions || !merged) return;
+    if (sessions.lastId === save.lateId) {
+      sessions.clear();
+    } else if (sessions.lastId) {
+      sessions.markSent();
+      lateSessions = { sessions, win: window };
+    }
+    const changed = Object.fromEntries(Object.entries(values).filter(([key, value]) => value !== save.values[key]));
+    if (late() || Object.keys(changed).length > 0) void saveToHost(pg.storage!, changed);
   }
 
   /** Catches a late Bridge up on what the game already reported: `game_ready` and an open level. */
@@ -914,6 +1024,9 @@ export class PortalBridge<TIap extends string = string, TLang extends string = K
       if (!this.gameplayActive) this.playgamaMessage('level_paused');
     }
     this.hooks?.onLateSdkReady?.(this.provider);
+    if (this.mergeLateSave && this.storageKeys.length > 0 && pg.storage?.get) {
+      void this.readPlaygamaSave(pg).then((save) => this.usePlaygamaSave(pg, save, true));
+    }
   }
 
   private bindPlaygama(pg: PlaygamaBridgeSDK, clock: number, late: boolean): void {

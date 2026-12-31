@@ -44,11 +44,11 @@ function packed(name, gamepix) {
   execFileSync('unzip', ['-q', zipPath, '-d', site]);
 }
 
-// The kit's own file is served beside the ZIPs: unminified, it names the other SDKs, which the packer's audit rejects.
+// The kit's own files are served beside the ZIPs: unminified, they name the other SDKs, which the packer's audit rejects.
 const server = http.createServer((req, res) => {
   try {
     const { pathname } = new URL(req.url, 'http://x');
-    const body = readFileSync(pathname === '/portal.js' ? path.join(root, 'dist', 'portal.js') : path.join(scratch, 'site', pathname));
+    const body = readFileSync(/^\/[\w-]+\.js$/.test(pathname) ? path.join(root, 'dist', pathname) : path.join(scratch, 'site', pathname));
     res.writeHead(200, { 'Content-Type': req.url.endsWith('.js') ? 'text/javascript' : 'text/html; charset=utf-8' });
     res.end(body);
   } catch {
