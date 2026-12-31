@@ -55,15 +55,21 @@ const COMMENT_OR_SCRIPT = /<!--[\s\S]*?-->|<script\b[\s\S]*?<\/script\s*>/gi;
 const isScript = (match) => !match.startsWith('<!--');
 
 // Safari paints nothing of a loading page until it holds 200 characters or a drawing of 32x32 px (an <img> does not
-// count while the SDK blocks), so a title alone would stay invisible there.
-const SPLASH_RING = '<svg width="64" height="64" viewBox="0 0 64 64" fill="none" stroke="currentColor" stroke-width="6" ' +
-  'stroke-linecap="round" aria-hidden="true"><path d="M32 8a24 24 0 1 1-24 24"><animateTransform attributeName="transform" ' +
+// count while the SDK blocks), so a title alone would stay invisible there. Size and strokes are inline styles because
+// a game's own `svg { ... }` rule overrides SVG attributes.
+const SPLASH_RING = '<svg width="64" height="64" viewBox="0 0 64 64" aria-hidden="true" ' +
+  'style="flex:none;width:64px;height:64px;color:inherit"><path d="M32 8a24 24 0 1 1-24 24" ' +
+  'style="fill:none;stroke:currentColor;stroke-width:6;stroke-linecap:round"><animateTransform attributeName="transform" ' +
   'type="rotate" from="0 32 32" to="360 32 32" dur="1s" repeatCount="indefinite"/></path></svg>';
+// A blocked SDK has already failed when the next script runs. The game may then never call signalReady(), or only
+// after waiting for the SDK, so nothing may keep covering it.
+const SPLASH_WITHOUT_SDK = '    <script>if(!window.GamePix)document.getElementById("kit-boot-splash").remove();</script>';
 
 /**
  * A synchronous SDK in <head> leaves the page blank until it has loaded (#22). Everything that runs script moves to
  * <body> behind something to look at, in the same order: SDK first, then the game's own head scripts, which may read
- * the storage the SDK syncs. `signalReady()` removes the splash; `gamepix.splash: false` keeps the game's own markup.
+ * the storage the SDK syncs. `signalReady()` removes the splash, or the page itself when the SDK is blocked;
+ * `gamepix.splash: false` keeps the game's own markup.
  */
 function injectGamePix(baseHtml, tags, splash) {
   const headEnd = baseHtml.search(/<\/head>/i);
@@ -75,7 +81,7 @@ function injectGamePix(baseHtml, tags, splash) {
   });
   const rest = baseHtml.slice(headEnd);
   const bodyStart = (/^<\/head>\s*(?:<body(?:\s[^>]*)?>)?/i.exec(rest))[0].length;
-  const block = [...tags, ...headScripts];
+  const block = [...tags, ...(splash === false ? [] : [SPLASH_WITHOUT_SDK]), ...headScripts];
   let position = bodyStart;
   if (splash === false) {
     const firstScript = [...rest.matchAll(COMMENT_OR_SCRIPT)].find(([match]) => isScript(match));

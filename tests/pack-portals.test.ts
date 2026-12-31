@@ -152,7 +152,8 @@ test('GamePix: a splash in <body> comes before the SDK, and head scripts that re
 <body class="dark"><div id="root"></div></body></html>`);
   assertInOrder(html, [
     '<title>', '<!-- <script>old()</script> -->', 'app.css', '</head>', '<body class="dark">', 'id="kit-boot-splash"',
-    '<svg width="64" height="64"', '</svg>Tom &amp; Co</div>', '__PORTAL_TARGET__', 'gamepix.sdk.js', 'theme(localStorage.t)', 'type="module"', '<div id="root">',
+    '<svg width="64" height="64"', '</svg>Tom &amp; Co</div>', '__PORTAL_TARGET__', 'gamepix.sdk.js', 'if(!window.GamePix)', 'theme(localStorage.t)',
+    'type="module"', '<div id="root">',
   ]);
   assert.equal(html.match(/theme\(/g)?.length, 1);
   assert.equal(html.match(/old\(/g)?.length, 1);
