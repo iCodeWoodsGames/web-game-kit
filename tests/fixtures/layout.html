@@ -27,6 +27,16 @@
   .below { left: 10px; top: 700px; width: 60px; height: 48px; }
   .over { left: 230px; top: 670px; width: 60px; height: 48px; }
   .scroller.right { left: 200px; }
+  /* Opt-in checks (#30): scripts/layout-e2e.mjs shows one .part at a time and hides everything else. */
+  .part p, .part h2 { margin: 0 0 8px; font: 16px/20px sans-serif; }
+  .narrow { width: 60px; overflow-wrap: anywhere; }
+  .bar { position: fixed; left: 0; right: 0; bottom: 0; height: 60px; background: #ccc; }
+  .btn { width: 120px; height: 48px; }
+  .row { height: 60px; }
+  .list { width: 200px; height: 100px; overflow: auto; }
+  .slop { position: relative; width: 30px; height: 30px; }
+  .slop::after { content: ''; position: absolute; inset: -10px; }
+  .card { border: 1px solid #000; width: 90px; height: 24px; white-space: nowrap; }
   .veil { left: 0; top: 490px; width: 200px; height: 60px; background: #eee; z-index: 3; }
 </style>
 </head>
@@ -50,6 +60,76 @@
   <button class="abs below" data-action="below">Below</button>
   <div class="abs scroller right"><textarea data-id="hit"></textarea></div>
   <button class="abs over" data-action="over">Over</button>
+  <section class="part" id="words" hidden>
+    <p class="narrow" data-id="word-split">Windrunner</p>
+    <p class="narrow" data-id="word-hyphens" lang="en" style="hyphens:auto">Windrunner</p>
+    <p class="narrow" data-id="word-whole">Wind run</p>
+    <h2 style="width:70px" data-id="cjk-split">局外永久科技树</h2>
+    <h2 style="width:70px" data-id="cjk-whole">局外永久 科技树</h2>
+    <button style="width:70px" data-id="cjk-label">局外永久科技树</button>
+    <button style="width:70px" data-id="cjk-sentence">局外永久，科技树。</button>
+    <p style="width:70px" data-id="cjk-text">局外永久科技树</p>
+  </section>
+  <section class="part" id="layers" style="position:relative;height:2000px" hidden>
+    <button class="abs btn" style="left:10px;top:790px" data-action="behind-bar">Clear once scrolled</button>
+    <button class="abs btn" style="left:10px;top:1200px" data-action="further">Further down</button>
+    <button class="abs btn" style="left:10px;top:1950px" data-action="last">Always under the bar</button>
+    <button class="abs btn" style="left:-80px;top:300px" data-action="lost">Left of the page</button>
+    <div class="list abs" style="left:10px;top:20px">
+      <div class="row">Row</div><div class="row">Row</div>
+      <div class="row" style="position:relative">
+        <button class="abs btn" style="left:0;top:0" data-action="one">One</button>
+        <button class="abs btn" style="left:80px;top:0" data-action="two">Two</button>
+      </div>
+      <div class="row"><button class="btn" data-action="three">Three</button></div>
+    </div>
+    <div class="list abs" style="left:10px;top:200px">
+      <span class="abs" style="top:-13px" data-id="before-origin">New</span>
+      <div class="row" data-id="after-origin" style="padding-top:20px">Row</div><div class="row">Row</div>
+    </div>
+    <div class="list abs" style="left:10px;top:400px;display:flex;flex-direction:column-reverse">
+      <div class="row" style="flex:none">Newest</div><div class="row" style="flex:none">Older</div><div class="row" style="flex:none" data-id="reversed">Oldest</div>
+    </div>
+    <div class="bar"><button class="btn" data-action="bar">Bar</button></div>
+  </section>
+  <section class="part" id="taps" style="padding:40px" hidden>
+    <button class="slop" data-action="slop-reached">a</button>
+    <div style="position:relative;margin-top:40px"><button class="slop" style="position:static" data-action="slop-static">b</button></div>
+    <div style="overflow:hidden;width:30px;height:30px;margin-top:40px"><button class="slop" style="display:block" data-action="slop-cut">c</button></div>
+    <div style="position:relative;height:44px;margin-top:40px">
+      <button class="abs" style="left:0;top:0;width:44px;height:44px" data-action="taken">d</button>
+      <button class="slop abs" style="left:48px;top:7px;position:absolute" data-action="taker">e</button>
+      <button class="abs" style="left:150px;top:0;width:44px;height:44px" data-action="clear">f</button>
+      <button class="slop abs" style="left:206px;top:7px;position:absolute" data-action="polite">g</button>
+    </div>
+    <label style="display:block;width:120px;height:44px;margin-top:40px"><input type="checkbox" data-id="labelled">Sound</label>
+    <input type="checkbox" data-id="bare" style="margin-top:40px">
+  </section>
+  <section class="part" id="fold" hidden>
+    <div class="list">
+      <div class="row" data-must-show data-id="whole">Whole</div>
+      <div class="row" data-must-show data-id="cut-off">Cut off</div>
+    </div>
+  </section>
+  <section class="part" id="icons" hidden>
+    <p style="width:44px" data-id="icon-alone">Gold&nbsp;<svg class="ico" width="16" height="16"></svg></p>
+    <p style="width:200px" data-id="icon-kept">Gold&nbsp;<svg class="ico" width="16" height="16"></svg></p>
+  </section>
+  <section class="part" id="frames" hidden>
+    <div class="card"><p data-id="spills">Far too long for the card</p></div>
+    <div class="card"><p data-id="fits">Fits</p></div>
+    <p style="transform:scale(.5)" data-id="scaled-down">Shrunk</p>
+    <p style="transform:scale(1.6);transform-origin:0 0;font-size:10px;width:60px" data-id="scaled-up">Grown</p>
+    <p style="zoom:2;overflow:hidden;width:60px;font-size:12px;margin-top:20px" data-id="zoom-fits">Zoomed</p>
+    <p style="zoom:2;overflow:hidden;width:30px;font-size:12px;white-space:nowrap" data-id="zoom-cut">Zoomed text</p>
+  </section>
+  <section class="part" id="world" hidden>
+    <canvas id="game" width="780" height="1688" class="abs" style="left:0;top:0;width:390px;height:844px"></canvas>
+    <div id="hud" class="abs" style="left:0;top:0;width:390px;height:844px">
+      <div class="panel" style="height:200px;background:#333"></div>
+      <div class="list" style="width:390px;height:20px"><div style="height:600px;background:#333"></div></div>
+    </div>
+  </section>
   <canvas id="c" width="200" height="50" class="abs" style="left:400px;top:400px"></canvas>
   <script>
     const ctx = document.getElementById('c').getContext('2d');

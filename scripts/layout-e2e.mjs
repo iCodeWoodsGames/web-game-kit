@@ -1,4 +1,4 @@
-// Real-browser check of bin/layout-page.mjs (excluded from unit coverage: it needs a DOM). Runs every in-page
+// Real-browser check of bin/layout-page*.mjs (excluded from unit coverage: it needs a DOM). Runs every in-page
 // function through bin/layout-gate.mjs against tests/fixtures/layout.html in headless, muted Chromium and fails
 // unless each check fires where it should and nowhere else. CI job "layout-e2e"; locally:
 //   PLAYWRIGHT_FROM=<a game repo with playwright installed> node scripts/layout-e2e.mjs
@@ -12,8 +12,11 @@ import {
   checkScreenshot,
   checkWorldBoxes,
   installCanvasLabelProbe,
+  installCanvasTextProbe,
   readCanvasLabels,
+  readCanvasTextSizes,
   readWorldBoxes,
+  readWorldShare,
   runLayoutMatrix,
 } from '../bin/layout-gate.mjs';
 
@@ -91,6 +94,83 @@ try {
   await sp.setViewportSize({ width: 1920, height: 1080 });
   assert.match((await auditPage(sp)).find((v) => v.check === 'text-small')?.detail ?? '', /12\.00 px < 13\.50 px/, '1.25 % of a 1080 px frame is the floor');
   await small.close();
+
+  // Opt-in checks (#30): each part of the fixture alone, with its option off and on.
+  const optCtx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });
+  const op = await optCtx.newPage();
+  await op.addInitScript(installCanvasLabelProbe);
+  await op.addInitScript(installCanvasTextProbe);
+  await op.goto(url, { waitUntil: 'networkidle' });
+  const audit = async (part, opts) => {
+    await op.evaluate((id) => {
+      for (const el of document.body.children) el.style.display = el.id === id ? 'block' : 'none';
+      window.scrollTo(0, 0);
+    }, part);
+    const list = await auditPage(op, opts);
+    const ids = (check) => [...new Set(list.filter((v) => v.check === check).flatMap((v) => [...v.selector.matchAll(/data-(?:id|action)="([^"]+)"/g)].map((m) => m[1])))].sort();
+    return { list, ids };
+  };
+
+  assert.deepEqual((await audit('words')).list, [], 'split words are opt-in');
+  let part = await audit('words', { splitWords: true });
+  assert.deepEqual(part.ids('word-broken'), ['word-hyphens', 'word-split']);
+  assert.deepEqual(part.ids('cjk-broken'), ['cjk-label', 'cjk-split']);
+  assert.deepEqual((await audit('words', { splitWords: true, labelSel: '.none' })).ids('cjk-broken'), ['cjk-split'], 'labelSel says what a label is');
+
+  part = await audit('layers');
+  assert.deepEqual(part.ids('offscreen'), ['further', 'last', 'lost'], 'by default the page does not scroll');
+  assert.deepEqual(part.ids('covered'), ['behind-bar']);
+  assert.deepEqual([part.ids('overlap'), part.ids('text-clipped')], [[], []]);
+  part = await audit('layers', { scrollLayers: true });
+  assert.deepEqual(part.ids('offscreen'), ['lost']);
+  assert.deepEqual(part.ids('covered'), ['last'], 'only what no scrolling clears is covered');
+  assert.deepEqual(part.ids('overlap'), ['one', 'two'], 'neighbours below the fold of a list are compared too');
+  assert.deepEqual(part.ids('text-clipped'), ['before-origin']);
+  assert.deepEqual(await op.evaluate(() => [scrollX, scrollY, ...[...document.querySelectorAll('#layers .list')].map((l) => l.scrollTop)]), [0, 0, 0, 0, 0], 'the audit puts every scroller back');
+  await op.evaluate(() => { document.body.style.overflow = 'hidden'; });
+  assert.deepEqual((await audit('layers', { scrollLayers: true })).ids('offscreen'), ['further', 'last', 'lost'], 'a locked page does not scroll');
+  await op.evaluate(() => { document.body.style.overflow = ''; });
+
+  assert.deepEqual((await audit('taps', { touch: true })).ids('tap-small'), ['bare', 'labelled']);
+  part = await audit('taps', { touch: true, tapReach: true });
+  assert.deepEqual(part.ids('tap-small'), ['bare', 'slop-cut', 'slop-static', 'taken']);
+  assert.match(part.list.find((v) => /"taken"/.test(v.selector)).detail, /38x44 < 44 \(part of it under the hit slop of .*"taker"/);
+
+  assert.deepEqual((await audit('fold')).list, []);
+  assert.deepEqual((await audit('fold', { mustShowSel: '[data-must-show]' })).ids('below-fold'), ['cut-off']);
+
+  assert.deepEqual((await audit('icons')).list, []);
+  assert.deepEqual((await audit('icons', { iconSel: '.ico' })).ids('icon-orphan'), ['icon-alone']);
+
+  part = await audit('frames');
+  assert.deepEqual([part.ids('text-overflow'), part.ids('text-small'), part.ids('text-clipped')], [[], ['scaled-up'], ['zoom-cut']], 'a zoomed box clips where it is drawn');
+  part = await audit('frames', { frameAncestors: true, scaledText: true });
+  assert.deepEqual([part.ids('text-overflow'), part.ids('text-small')], [['spills'], ['scaled-down']]);
+
+  await audit('world');
+  await readCanvasTextSizes(op); // what the fixture drew on load
+  await op.evaluate(() => {
+    const g = document.getElementById('game').getContext('2d');
+    g.font = '20px sans-serif';
+    g.fillText('Day 12', 10, 400);
+    g.fillText('$', 10, 440);
+    g.save();
+    g.scale(2, 2);
+    g.fillText('Doubled', 10, 240);
+    g.restore();
+    g.font = '30px sans-serif';
+    g.fillText('Squeezed far below its size', 10, 560, 60);
+  });
+  const drawnSmall = (await readCanvasTextSizes(op)).map((v) => `${v.selector} ${v.detail}`).sort();
+  assert.equal(drawnSmall.length, 2, `the doubled text and the bare symbol pass: ${drawnSmall}`);
+  assert.match(drawnSmall[0], /^canvas "Day #" drawn at 10\.0 px/);
+  assert.match(drawnSmall[1], /^canvas "Squeezed far below its size" drawn at [23]\.\d px/);
+  assert.deepEqual(await readCanvasTextSizes(op), [], 'the text probe clears after a read');
+  assert.deepEqual(await readWorldShare(op, { world: '#game', hud: '#hud' }), [], 'a 220 px HUD leaves 74 %; rows a list hides and empty boxes cover nothing');
+  const share = await readWorldShare(op, { world: '#game', hud: '.panel, #hud > .list', min: 0.8 });
+  assert.match(share[0]?.detail ?? '', /^the world shows on 73\.\d % .*largest covers: div\.panel 23\.\d %/);
+  assert.match((await readWorldShare(op, { world: '#gone', hud: '#hud' }))[0].detail, /no world canvas/);
+  await optCtx.close();
 
   const matrix = await runLayoutMatrix({
     browser,
