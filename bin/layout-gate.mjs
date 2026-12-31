@@ -176,7 +176,7 @@ export function writeBaseline(file, baseline, known) {
  * `prepare(page, job)` after the first load (dismiss intro, seed the save), `setLang(page, lang)`, `reset(page)` to
  * close every dialog, and screens `{ id, open(page, job) → truthy when shown, saves? }`. `audit(page, job)` may add
  * game checks (canvas labels, world boxes) to the generic DOM ones. Returns every violation, unreachable screens
- * and page errors; it never decides pass or fail (see compareWithBaseline).
+ * and page errors; `auditOptions` may be a function of the job (`{ size, save }`). It never decides pass or fail (see compareWithBaseline).
  */
 export async function runLayoutMatrix(opts) {
   const {
@@ -226,7 +226,7 @@ export async function runLayoutMatrix(opts) {
           }
           await page.waitForTimeout(settleMs);
           audited += 1;
-          const found = [...(await auditPage(page, { touch: job.size.touch, ...auditOptions })), ...(await audit(page, { ...job, lang, screen: screen.id }))];
+          const found = [...(await auditPage(page, { touch: job.size.touch, ...(typeof auditOptions === 'function' ? auditOptions(job) : auditOptions) })), ...(await audit(page, { ...job, lang, screen: screen.id }))];
           if (found.length && screenshotDir) {
             mkdirSync(screenshotDir, { recursive: true });
             const shot = path.join(screenshotDir, `${where.size}-${lang}-${job.save}-${screen.id}.png`);

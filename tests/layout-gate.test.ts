@@ -218,6 +218,21 @@ test('the matrix runner walks sizes × saves × langs × screens and collects vi
   assert.equal(res.covered('412x915|ru|late|shop|x|y'), false);
 });
 
+test('auditOptions may depend on the job, so one frame can have its own text floor', async () => {
+  const { browser } = fakeBrowser();
+  const seen: Array<{ size: { name: string }; save: string }> = [];
+  await runLayoutMatrix({
+    browser,
+    url: 'u',
+    sizes: [LAYOUT_SIZES[0], LAYOUT_SIZES[7]],
+    langs: ['en'],
+    screens: [{ id: 'hud', open: async () => true }],
+    auditOptions: (job: { size: { name: string }; save: string }) => (seen.push(job), { minTextPx: 9 }),
+    jobs: 1,
+  });
+  assert.deepEqual(seen.map((j) => `${j.size.name} ${j.save}`), ['360x640 default', '1280x720 default']);
+});
+
 test('the matrix runner defaults: one save, one shard, no screenshots, and a context closes when a job throws', async () => {
   const { browser, contexts, log } = fakeBrowser({ violations: () => [{ check: 'overlap', selector: 's', detail: 'd' }] });
   const res = await runLayoutMatrix({ browser, url: 'u', langs: ['en'], screens: [{ id: 'hud', open: async () => true }], shard: { index: 1, count: 3 }, jobs: 0 });

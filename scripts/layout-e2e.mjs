@@ -143,7 +143,7 @@ try {
   assert.deepEqual((await audit('icons', { iconSel: '.ico' })).ids('icon-orphan'), ['icon-alone']);
 
   part = await audit('frames');
-  assert.deepEqual([part.ids('text-overflow'), part.ids('text-small'), part.ids('text-clipped')], [[], ['scaled-up'], ['zoom-cut']], 'a zoomed box clips where it is drawn');
+  assert.deepEqual([part.ids('text-overflow'), part.ids('text-small'), part.ids('text-clipped')], [[], ['scaled-up'], ['scale-cut', 'zoom-cut']], 'a zoomed or scaled box clips where it is drawn');
   part = await audit('frames', { frameAncestors: true, scaledText: true });
   assert.deepEqual([part.ids('text-overflow'), part.ids('text-small')], [['spills'], ['scaled-down']]);
 

@@ -350,7 +350,7 @@ else if (fresh.length) { for (const v of fresh) console.error(violationKey(v), v
   | `scrollLayers: true` | `offscreen`, `covered` and `overlap` judged where scrolling can bring the control: below the fold is fine, always under a fixed bar is not, and list rows below the fold are compared too. Text placed before a scroller's origin is `text-clipped` |
   | `tapReach: true` | `tap-small` counts the hit slop only where a tap reaches it: not where an ancestor clips it, nor where a later control lies over it. A checkbox counts as its label |
   | `frameAncestors: true` | `text-overflow` also against the nearest ancestor with a border or background |
-  | `scaledText: true` | `text-small` also counts `transform: scale()` |
+  | `scaledText: true` | `text-small` also counts `transform: scale()`. A game that draws small frames scaled down on purpose can pass `auditOptions` as a function of the job (`{ size, save }`) and set `minTextPx` for those frames |
   | `mustShowSel: '…'` | `below-fold`: a match cut off by the bottom of its scroller or the frame |
   | `iconSel: '…'` | `icon-orphan`: an icon alone on a line, away from its text |
 

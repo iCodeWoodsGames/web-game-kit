@@ -229,8 +229,8 @@ export function collectLayoutViolations(opts) {
       const cs = getComputedStyle(a);
       if (cs.overflowX === 'visible' && cs.overflowY === 'visible') continue;
       const ar = a.getBoundingClientRect();
-      // Rects are drawn pixels; client sizes, borders and scroll offsets are the element's own, unzoomed.
-      const z = a.currentCSSZoom ?? 1;
+      // Rects are drawn pixels; client sizes, borders and scroll offsets are the element's own, before zoom and transforms.
+      const z = (a.currentCSSZoom ?? 1) * transformScale(a);
       const bl = (parseFloat(cs.borderLeftWidth) || 0) * z;
       const bt = (parseFloat(cs.borderTopWidth) || 0) * z;
       const box = { left: ar.left + bl, top: ar.top + bt, right: ar.left + bl + a.clientWidth * z, bottom: ar.top + bt + a.clientHeight * z };
