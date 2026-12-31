@@ -5,8 +5,9 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 import { collectCanvasLabels, collectLayoutViolations, diffImages, installCanvasLabelProbe } from './layout-page.mjs';
+import { collectCanvasTextSizes, collectWorldShare, installCanvasTextProbe } from './layout-page-world.mjs';
 
-export { installCanvasLabelProbe };
+export { installCanvasLabelProbe, installCanvasTextProbe };
 
 export const INTERACTIVE = 'button, a[href], input, select, textarea, [role="button"], [data-action]';
 /** Attributes that name an element in a violation's selector (stable keys for the baseline). */
@@ -40,7 +41,8 @@ export function contextOptions(size) {
 /**
  * The generic DOM checks on the page as it is now: [{ check, selector, detail }]. `text-small` fails text drawn
  * under max(`minTextPx`, `minTextRatio` × the viewport's short side): 12 px is Y8's floor (Studio HQ D-040), 1.25 %
- * keeps large fullscreen frames readable. Set both to 0 to switch it off.
+ * keeps large fullscreen frames readable. Set both to 0 to switch it off. The options after `describeAttrs` add the
+ * opt-in checks listed in ./layout-page.mjs; `labelSel` says whose CJK text `splitWords` reads as a label.
  */
 export function auditPage(page, opts = {}) {
   return page.evaluate(collectLayoutViolations, {
@@ -53,12 +55,37 @@ export function auditPage(page, opts = {}) {
     modalSel: opts.modalSel ?? null,
     ignoreSel: opts.ignoreSel ?? null,
     describeAttrs: opts.describeAttrs ?? DESCRIBE_ATTRS,
+    splitWords: opts.splitWords ?? false,
+    labelSel: opts.labelSel ?? 'button, [role="button"]',
+    scrollLayers: opts.scrollLayers ?? false,
+    tapReach: opts.tapReach ?? false,
+    frameAncestors: opts.frameAncestors ?? false,
+    scaledText: opts.scaledText ?? false,
+    mustShowSel: opts.mustShowSel ?? null,
+    iconSel: opts.iconSel ?? null,
   });
 }
 
 /** Canvas labels squeezed by more than 1 - minRatio since the last read (needs installCanvasLabelProbe first). */
 export function readCanvasLabels(page, { minRatio = 0.85 } = {}) {
   return page.evaluate(collectCanvasLabels, minRatio);
+}
+
+/**
+ * `canvas-text-small` for canvas text that never reached `minPx` CSS px since the last read. Needs
+ * installCanvasTextProbe first (pass it in runLayoutMatrix's `initScripts`).
+ */
+export function readCanvasTextSizes(page, { minPx = 12 } = {}) {
+  return page.evaluate(collectCanvasTextSizes, minPx);
+}
+
+/**
+ * `world-share` when less than `min` of the frame shows the `world` canvas free of what `hud` (a selector for the HUD's
+ * root or its panels) paints over it: backgrounds, borders, images and text; transparent layout boxes do not count.
+ */
+export function readWorldShare(page, { world = 'canvas', hud, min = 0.7, step = 4 } = {}) {
+  if (!hud) throw new TypeError('readWorldShare needs hud: a selector for the HUD root or panels');
+  return page.evaluate(collectWorldShare, { world, hud, min, step });
 }
 
 /**

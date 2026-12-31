@@ -342,10 +342,23 @@ else if (fresh.length) { for (const v of fresh) console.error(violationKey(v), v
 
 - **Sizes**: `LAYOUT_SIZES` holds three phones, three short landscapes, a tablet and two desktops; touch sizes also check 44 px tap targets (a negative-inset `::after` hit area counts).
 - **DOM checks** (`auditPage`): `text-clipped`, `text-overflow`, `offscreen`, `overlap` (of the parts not hidden by a scroller), `covered` (at the element's centre, and toasts when `toastSel` is set), `tap-small`, `text-small` (text drawn under `max(minTextPx, minTextRatio × the short side)`, default `max(12 px, 1.25 %)`: Y8's floor; font size × CSS zoom, 1×1 sr-only boxes skipped; both 0 switches it off). Finite animations are finished first. With `modalSel`, only the open dialog's controls are checked. Exclude click-outside backdrops with `ignoreSel`, and close dialogs with their close buttons, not Escape (Studio HQ L-0078).
+- **Opt-in checks** (web-game-kit#30; pass them in `auditOptions`, all off by default, so an upgrade adds no violation from them):
+
+  | Option | Adds |
+  | --- | --- |
+  | `splitWords: true` | `word-broken`: a word cut across lines (`hyphens: auto` does not excuse it). `cjk-broken`: a Chinese, Japanese or Korean word cut in a heading or label; `labelSel` (default `button, [role="button"]`) says which elements are labels |
+  | `scrollLayers: true` | `offscreen`, `covered` and `overlap` judged where scrolling can bring the control: below the fold is fine, always under a fixed bar is not, and list rows below the fold are compared too. Text placed before a scroller's origin is `text-clipped` |
+  | `tapReach: true` | `tap-small` counts the hit slop only where a tap reaches it: not where an ancestor clips it, nor where a later control lies over it. A checkbox counts as its label |
+  | `frameAncestors: true` | `text-overflow` also against the nearest ancestor with a border or background |
+  | `scaledText: true` | `text-small` also counts `transform: scale()` |
+  | `mustShowSel: '…'` | `below-fold`: a match cut off by the bottom of its scroller or the frame |
+  | `iconSel: '…'` | `icon-orphan`: an icon alone on a line, away from its text |
+
+- **World, opt-in** (call them in `audit`): `readCanvasTextSizes(page, { minPx = 12 })` gives `canvas-text-small` for canvas text that never reached `minPx` CSS px, after the canvas's own scale, transforms and `maxWidth` squeeze; pass `initScripts: [installCanvasTextProbe]` to `runLayoutMatrix`. `readWorldShare(page, { world = 'canvas', hud, min = 0.7 })` gives `world-share` when the HUD paints over more than its part of the frame (backgrounds, borders, images and text; transparent boxes do not count).
 - **Canvas**: `runLayoutMatrix` installs the `fillText` probe in every page; `readCanvasLabels` reports labels squeezed below `minRatio` (default 0.85) to fit a `maxWidth`. **World-box hook**: under `?e2e=1` the game exposes `window.__LAYOUT_BOXES__()` returning what it drew as screen-space boxes `{ id, x, y, w, h, group?, onScreen? }` (drawn bounds at the drawn position, L-0088); `checkWorldBoxes` reports `world-overlap` across groups and `world-offscreen` for `onScreen` boxes, with `allow` for pairs meant to overlap.
 - **Baseline**: a violation that is not in the baseline fails; a listed one that no longer occurs is reported as `stale` so the next commit drops it. The baseline only shrinks. `run.covered` keeps other shards' entries when a shard rewrites it.
 - **Screenshots**: `checkScreenshot({ diffPage, png, name, baseDir, outDir })` compares a dialog's PNG with its baseline in a blank browser page (no image library). A channel change above `tolerance` (32) marks a pixel; above `maxChanged` (0.2 %) of the pixels it fails and writes `-actual` and `-diff` images. Hide the canvas while capturing dialogs so the running world cannot flake the pixels.
-- The in-page halves (`bin/layout-page.mjs`) run only in a browser; `npm run e2e:layout` checks them against `tests/fixtures/layout.html` in headless Chromium (CI job `layout-e2e`).
+- The in-page halves (`bin/layout-page.mjs`, `bin/layout-page-world.mjs`) run only in a browser; `npm run e2e:layout` checks them against `tests/fixtures/layout.html` in headless Chromium (CI job `layout-e2e`).
 
 ## Mobile stress runner
 

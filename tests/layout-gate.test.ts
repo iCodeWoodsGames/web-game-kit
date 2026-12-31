@@ -15,13 +15,16 @@ import {
   parseShard,
   readBaseline,
   readCanvasLabels,
+  readCanvasTextSizes,
   readWorldBoxes,
+  readWorldShare,
   runLayoutMatrix,
   shardJobs,
   violationKey,
   writeBaseline,
 } from '../bin/layout-gate.mjs';
 import { collectCanvasLabels, collectLayoutViolations, diffImages, installCanvasLabelProbe } from '../bin/layout-page.mjs';
+import { collectCanvasTextSizes, collectWorldShare } from '../bin/layout-page-world.mjs';
 import { scratchDir, stubGlobals } from './helpers.ts';
 
 test('the size matrix covers phone, short landscape, tablet and desktop; touch sizes get mobile contexts', () => {
@@ -36,16 +39,17 @@ test('the size matrix covers phone, short landscape, tablet and desktop; touch s
 });
 
 test('page wrappers pass the in-page functions and their options to Playwright', async (t) => {
+  const optional = { splitWords: false, labelSel: 'button, [role="button"]', scrollLayers: false, tapReach: false, frameAncestors: false, scaledText: false, mustShowSel: null, iconSel: null };
   const calls: Array<[unknown, unknown]> = [];
   const page = { evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => (calls.push([fn, arg]), fn === collectCanvasLabels || typeof fn !== 'function' ? fn(arg) : 'ran') };
   stubGlobals(t, { window: { __LAYOUT_BOXES__: () => [{ id: 'a' }], __CANVAS_LABELS__: undefined } });
   assert.equal(await auditPage(page), 'ran');
   assert.deepEqual(calls[0], [
     collectLayoutViolations,
-    { touch: false, minTarget: 44, minTextPx: 12, minTextRatio: 0.0125, interactiveSel: INTERACTIVE, toastSel: null, modalSel: null, ignoreSel: null, describeAttrs: DESCRIBE_ATTRS },
+    { touch: false, minTarget: 44, minTextPx: 12, minTextRatio: 0.0125, interactiveSel: INTERACTIVE, toastSel: null, modalSel: null, ignoreSel: null, describeAttrs: DESCRIBE_ATTRS, ...optional },
   ]);
   await auditPage(page, { touch: true, minTarget: 48, minTextPx: 0, minTextRatio: 0, interactiveSel: 'button', toastSel: '.t', modalSel: '.m', ignoreSel: '.b', describeAttrs: ['data-x'] });
-  assert.deepEqual(calls[1][1], { touch: true, minTarget: 48, minTextPx: 0, minTextRatio: 0, interactiveSel: 'button', toastSel: '.t', modalSel: '.m', ignoreSel: '.b', describeAttrs: ['data-x'] });
+  assert.deepEqual(calls[1][1], { touch: true, minTarget: 48, minTextPx: 0, minTextRatio: 0, interactiveSel: 'button', toastSel: '.t', modalSel: '.m', ignoreSel: '.b', describeAttrs: ['data-x'], ...optional });
   assert.deepEqual(await readCanvasLabels(page), []);
   assert.equal(calls[2][1], 0.85);
   await readCanvasLabels(page, { minRatio: 0.9 });
@@ -53,6 +57,24 @@ test('page wrappers pass the in-page functions and their options to Playwright',
   const evalPage = { evaluate: async (fn: (arg: unknown) => unknown, arg: unknown) => fn(arg) };
   assert.deepEqual(await readWorldBoxes(evalPage), [{ id: 'a' }]);
   assert.equal(await readWorldBoxes(evalPage, 'missingHook'), null);
+});
+
+test('opt-in checks reach the page only when asked for, and the world readers pass their options on', async () => {
+  const calls: Array<[unknown, any]> = [];
+  const page = { evaluate: async (fn: unknown, arg: unknown) => (calls.push([fn, arg]), []) };
+  const chosen = { splitWords: true, labelSel: '.pill', scrollLayers: true, tapReach: true, frameAncestors: true, scaledText: true, mustShowSel: '.next', iconSel: '.ico' };
+  await auditPage(page, chosen);
+  assert.deepEqual(Object.fromEntries(Object.keys(chosen).map((key) => [key, calls[0][1][key]])), chosen);
+  await readCanvasTextSizes(page);
+  await readCanvasTextSizes(page, { minPx: 10 });
+  assert.deepEqual(calls.slice(1), [[collectCanvasTextSizes, 12], [collectCanvasTextSizes, 10]]);
+  await readWorldShare(page, { hud: '#hud' });
+  await readWorldShare(page, { world: '#game', hud: '.panel', min: 0.8, step: 2 });
+  assert.deepEqual(calls.slice(3), [
+    [collectWorldShare, { world: 'canvas', hud: '#hud', min: 0.7, step: 4 }],
+    [collectWorldShare, { world: '#game', hud: '.panel', min: 0.8, step: 2 }],
+  ]);
+  assert.throws(() => readWorldShare(page), /needs hud/);
 });
 
 test('world boxes: overlap across groups, allowed pairs, and on-screen boxes leaving the viewport', () => {
